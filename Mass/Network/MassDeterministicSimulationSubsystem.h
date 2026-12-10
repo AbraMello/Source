@@ -6,11 +6,21 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "MassDeterministicSimulationSubsystem.generated.h"
 
+USTRUCT()
 struct MASS_API FMassDeterministicEnemyState
 {
+	GENERATED_BODY()
+
+	UPROPERTY()
 	uint32 NetworkID = 0;
+
+	UPROPERTY()
 	FIntVector PositionMM = FIntVector::ZeroValue;
+
+	UPROPERTY()
 	FIntVector TargetMM = FIntVector::ZeroValue;
+
+	UPROPERTY()
 	int32 SpeedMMPerSecond = 0;
 };
 
@@ -34,9 +44,13 @@ public:
 	bool GetEnemyPosition(uint32 NetworkID, FIntVector& OutPositionMM) const;
 
 	void SimulateOneTick();
-
-	/** Enable server-clock mode and advance only until this replicated authoritative tick. */
 	void SetAuthoritativeTick(int64 NewAuthoritativeTick);
+
+	/** Client remains paused until the complete initial state has been installed. */
+	void WaitForInitialSnapshot();
+	bool ApplyInitialSnapshot(const TArray<FMassDeterministicEnemyState>& Snapshot, uint64 SnapshotTick);
+	void CopyState(TArray<FMassDeterministicEnemyState>& OutSnapshot) const;
+	bool HasInitialSnapshot() const { return !bWaitingForInitialSnapshot; }
 
 	uint64 GetStateChecksum() const;
 	uint64 GetSimulationTick() const { return SimulationTick; }
@@ -51,4 +65,5 @@ private:
 	uint64 SimulationTick = 0;
 	uint64 AuthoritativeTick = 0;
 	bool bUseAuthoritativeClock = false;
+	bool bWaitingForInitialSnapshot = false;
 };
