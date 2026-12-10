@@ -218,6 +218,16 @@ void AMassEnemyNetworkActor::PublishInitialSnapshot()
 			TArray<FMassDeterministicEnemyState> States;
 			Simulation->CopyState(States);
 
+			// The network actor can begin play before the Mass spawner and processor.
+			// Never publish an empty generation: clients could accept it as their
+			// initial state before the real 9,950-enemy snapshot is ready.
+			if (States.IsEmpty())
+			{
+				UE_LOG(LogTemp, Display,
+					TEXT("MASS LOCKSTEP SERVER SNAPSHOT DEFERRED: simulation has no registered enemies yet."));
+				return;
+			}
+
 			InitialSnapshot.SetStates(States);
 			InitialSnapshotTick = static_cast<int64>(Simulation->GetSimulationTick());
 			InitialSnapshotCommandSequence = ServerCommandSequence;
@@ -247,7 +257,9 @@ void AMassEnemyNetworkActor::TryApplyInitialSnapshot()
 		return;
 	}
 
-	if (InitialSnapshot.Items.Num() != InitialSnapshotEnemyCount)
+	// A zero count is the uninitialized/early-startup state, never a valid
+	// initial snapshot for this simulation.
+	if (InitialSnapshotEnemyCount <= 0 || InitialSnapshot.Items.Num() != InitialSnapshotEnemyCount)
 	{
 		return;
 	}
