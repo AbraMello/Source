@@ -57,6 +57,10 @@ void UMassDeterministicEnemyProcessor::Execute(
 			for (int32 Index = 0; Index < ChunkContext.GetNumEntities(); ++Index)
 			{
 				FMassDeterministicEnemyFragment& Enemy = EnemyFragments[Index];
+				if (Enemy.NetworkID == 0 && bIsAuthority)
+				{
+					Enemy.NetworkID = Simulation->AllocateNetworkID();
+				}
 				if (Enemy.NetworkID == 0 || Enemy.bRegisteredWithSimulation)
 				{
 					continue;
