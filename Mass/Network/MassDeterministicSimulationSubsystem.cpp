@@ -177,15 +177,13 @@ void UMassDeterministicSimulationSubsystem::RegisterEnemies(
 }
 
 bool UMassDeterministicSimulationSubsystem::FindNetworkIDForSpawnKey(
-	const FIntVector& SpawnPositionMM, const FIntVector& TargetMM, int32 SpeedMMPerSecond,
-	const TSet<uint32>& ClaimedIDs, uint32& OutNetworkID) const
+	const FIntVector& SpawnPositionMM, const TSet<uint32>& ClaimedIDs,
+	uint32& OutNetworkID) const
 {
 	for (const FMassDeterministicEnemyState& Enemy : Enemies)
 	{
 		if (!ClaimedIDs.Contains(Enemy.NetworkID) &&
-			Enemy.SpawnPositionMM == SpawnPositionMM &&
-			Enemy.TargetMM == TargetMM &&
-			Enemy.SpeedMMPerSecond == FMath::Max(0, SpeedMMPerSecond))
+			Enemy.SpawnPositionMM == SpawnPositionMM)
 		{
 			OutNetworkID = Enemy.NetworkID;
 			return true;
