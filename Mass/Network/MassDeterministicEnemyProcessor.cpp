@@ -5,6 +5,8 @@
 #include "MassCommonFragments.h"
 #include "MassDeterministicEnemyFragment.h"
 #include "MassDeterministicSimulationSubsystem.h"
+#include "MassEnemyNetworkSubsystem.h"
+#include "MassEnemyNetworkActor.h"
 #include "Engine/World.h"
 
 UMassDeterministicEnemyProcessor::UMassDeterministicEnemyProcessor()
@@ -38,9 +40,10 @@ void UMassDeterministicEnemyProcessor::Execute(
 	}
 
 	const bool bIsAuthority = World->GetNetMode() != NM_Client;
+	bool bRegisteredAnyEntities = false;
 
 	EntityQuery.ForEachEntityChunk(EntityManager, Context,
-		[Simulation, bIsAuthority](FMassExecutionContext& ChunkContext)
+		[Simulation, bIsAuthority, &bRegisteredAnyEntities](FMassExecutionContext& ChunkContext)
 		{
 			const TArrayView<FMassDeterministicEnemyFragment> EnemyFragments =
 				ChunkContext.GetMutableFragmentView<FMassDeterministicEnemyFragment>();
@@ -67,7 +70,7 @@ void UMassDeterministicEnemyProcessor::Execute(
 				{
 					if (bIsAuthority)
 					{
-						Simulation->RegisterEnemy(
+						bRegisteredAnyEntities |= Simulation->RegisterEnemy(
 							Enemy.NetworkID, PositionMM, Enemy.TargetMM, Enemy.SpeedMMPerSecond);
 					}
 					Enemy.bRegisteredWithSimulation = true;
@@ -83,4 +86,16 @@ void UMassDeterministicEnemyProcessor::Execute(
 				}
 			}
 		});
+
+	if (bIsAuthority && bRegisteredAnyEntities)
+	{
+		if (UMassEnemyNetworkSubsystem* NetworkSubsystem =
+			World->GetSubsystem<UMassEnemyNetworkSubsystem>())
+		{
+			if (AMassEnemyNetworkActor* NetworkActor = NetworkSubsystem->GetNetworkActor())
+			{
+				NetworkActor->RefreshInitialSnapshot();
+			}
+		}
+	}
 }
