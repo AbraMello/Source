@@ -55,9 +55,19 @@ void UMassDeterministicSimulationSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
-	// Standalone/editor fallback until a network anchor enables server-clock mode.
-	static constexpr double FixedStepSeconds = static_cast<double>(FixedStepMilliseconds) / 1000.0;
-	static_cast<void>(DeltaTime);
+	// Standalone fallback: use a local fixed clock when no network anchor exists.
+	if (DeltaTime <= 0.0f)
+	{
+		return;
+	}
+
+	AccumulatedTimeSeconds += static_cast<double>(DeltaTime);
+	constexpr double FixedStepSeconds = static_cast<double>(FixedStepMilliseconds) / 1000.0;
+	while (AccumulatedTimeSeconds >= FixedStepSeconds)
+	{
+		SimulateOneTick();
+		AccumulatedTimeSeconds -= FixedStepSeconds;
+	}
 }
 
 TStatId UMassDeterministicSimulationSubsystem::GetStatId() const
