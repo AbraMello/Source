@@ -55,6 +55,7 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 	if (!HasAuthority())
 	{
 		TryApplyInitialSnapshot();
+		ProcessReplicatedCommands();
 		CheckLocalStateAgainstServer();
 		return;
 	}
@@ -89,6 +90,61 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 		}
 
 		ForceNetUpdate();
+	}
+}
+
+void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector& NewTargetMM)
+{
+	if (!HasAuthority() || NetworkID <= 0)
+	{
+		return;
+	}
+
+	++NextCommandSequence;
+	if (NextCommandSequence == 0)
+	{
+		++NextCommandSequence;
+	}
+
+	FMassDeterministicTargetCommand Command;
+	Command.ExecuteTick = ServerSimulationTick + 1;
+	Command.Sequence = NextCommandSequence;
+	Command.NetworkID = static_cast<uint32>(NetworkID);
+	Command.TargetMM = NewTargetMM;
+
+	FMassDeterministicTargetCommandItem& Item = TargetCommands.Items.AddDefaulted_GetRef();
+	Item.Command = Command;
+	TargetCommands.MarkItemDirty(Item);
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UMassDeterministicSimulationSubsystem* Simulation =
+			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
+		{
+			Simulation->EnqueueTargetCommand(Command);
+		}
+	}
+
+	ForceNetUpdate();
+}
+
+void AMassEnemyNetworkActor::ProcessReplicatedCommands()
+{
+	if (HasAuthority())
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UMassDeterministicSimulationSubsystem* Simulation =
+			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
+		{
+			for (const FMassDeterministicTargetCommandItem& Item : TargetCommands.Items)
+			{
+				Simulation->EnqueueTargetCommand(Item.Command);
+			}
+		}
 	}
 }
 
@@ -167,6 +223,7 @@ void AMassEnemyNetworkActor::TryApplyInitialSnapshot()
 					InitialSnapshotGeneration, LocalSnapshotChecksum, InitialSnapshotChecksum);
 
 				// Do not release the simulation clock with a corrupted/incomplete snapshot.
+				LastAppliedSnapshotGeneration = InitialSnapshotGeneration;
 				Simulation->WaitForInitialSnapshot();
 				return;
 			}
@@ -256,6 +313,7 @@ void AMassEnemyNetworkActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerStateChecksum);
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerChecksumTick);
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshot);
+	DOREPLIFETIME(AMassEnemyNetworkActor, TargetCommands);
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotTick);
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotGeneration);
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotEnemyCount);
