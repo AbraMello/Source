@@ -55,6 +55,16 @@ void UMassDeterministicSimulationSubsystem::Tick(float DeltaTime)
 		return;
 	}
 
+	// A client must wait for the replicated server clock; it must never free-run
+	// while waiting for the network anchor or its first replication update.
+	if (const UWorld* World = GetWorld())
+	{
+		if (World->GetNetMode() == NM_Client)
+		{
+			return;
+		}
+	}
+
 	// Standalone fallback: use a local fixed clock when no network anchor exists.
 	if (DeltaTime <= 0.0f)
 	{
