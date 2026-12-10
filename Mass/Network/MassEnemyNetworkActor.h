@@ -40,62 +40,35 @@ struct TStructOpsTypeTraits<FMassDeterministicTargetCommandArray>
 	enum { WithNetDeltaSerializer = true };
 };
 
+/** One bounded, independently replicated piece of the initial deterministic state. */
 USTRUCT()
-struct FMassDeterministicEnemySnapshotItem : public FFastArraySerializerItem
+struct FMassDeterministicSnapshotChunk
 {
 	GENERATED_BODY()
 
 	UPROPERTY()
-	FMassDeterministicEnemyState State;
-};
-
-USTRUCT()
-struct FMassDeterministicEnemySnapshot : public FFastArraySerializer
-{
-	GENERATED_BODY()
+	int32 Generation = 0;
 
 	UPROPERTY()
-	TArray<FMassDeterministicEnemySnapshotItem> Items;
+	int32 ChunkIndex = INDEX_NONE;
 
-	bool NetDeltaSerialize(FNetDeltaSerializeInfo& DeltaParms)
-	{
-		return FFastArraySerializer::FastArrayDeltaSerialize<
-			FMassDeterministicEnemySnapshotItem,
-			FMassDeterministicEnemySnapshot>(Items, DeltaParms, *this);
-	}
+	UPROPERTY()
+	int32 ChunkCount = 0;
 
-	void Reset()
-	{
-		Items.Reset();
-	}
+	UPROPERTY()
+	int32 TotalEnemyCount = 0;
 
-	void SetStates(const TArray<FMassDeterministicEnemyState>& States)
-	{
-		Items.Reset(States.Num());
-		for (const FMassDeterministicEnemyState& State : States)
-		{
-			FMassDeterministicEnemySnapshotItem& Item = Items.AddDefaulted_GetRef();
-			Item.State = State;
-			MarkItemDirty(Item);
-		}
-		MarkArrayDirty();
-	}
+	UPROPERTY()
+	int64 SnapshotTick = 0;
 
-	void CopyStates(TArray<FMassDeterministicEnemyState>& OutStates) const
-	{
-		OutStates.Reset(Items.Num());
-		for (const FMassDeterministicEnemySnapshotItem& Item : Items)
-		{
-			OutStates.Add(Item.State);
-		}
-	}
-};
+	UPROPERTY()
+	int64 SnapshotChecksum = 0;
 
-template<>
-struct TStructOpsTypeTraits<FMassDeterministicEnemySnapshot>
-	: public TStructOpsTypeTraitsBase2<FMassDeterministicEnemySnapshot>
-{
-	enum { WithNetDeltaSerializer = true };
+	UPROPERTY()
+	uint32 CommandSequence = 0;
+
+	UPROPERTY()
+	TArray<FMassDeterministicEnemyState> States;
 };
 
 UCLASS()
@@ -118,30 +91,14 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
 	int64 ServerChecksumTick = 0;
 
-	/** Fast Array lets Unreal replicate the initial state as delta-serialized records. */
-	UPROPERTY(Replicated)
-	FMassDeterministicEnemySnapshot InitialSnapshot;
-
 	UPROPERTY(Replicated)
 	FMassDeterministicTargetCommandArray TargetCommands;
 
 	UPROPERTY(Replicated)
 	uint32 ServerCommandSequence = 0;
 
-	UPROPERTY(Replicated)
-	uint32 InitialSnapshotCommandSequence = 0;
-
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
-	int64 InitialSnapshotTick = 0;
-
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
-	int32 InitialSnapshotGeneration = 0;
-
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
-	int32 InitialSnapshotEnemyCount = 0;
-
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
-	int64 InitialSnapshotChecksum = 0;
+	UPROPERTY(ReplicatedUsing = OnRep_InitialSnapshotChunk, BlueprintReadOnly, Category = "Mass|Network")
+	FMassDeterministicSnapshotChunk InitialSnapshotChunk;
 
 protected:
 	virtual void BeginPlay() override;
@@ -153,11 +110,17 @@ protected:
 	UFUNCTION()
 	void OnRep_ServerStateChecksum();
 
+	UFUNCTION()
+	void OnRep_InitialSnapshotChunk();
+
+	UFUNCTION(Server, Reliable)
+	void ServerAckSnapshotChunk(int32 Generation, int32 ChunkIndex);
+
 	void CheckLocalStateAgainstServer();
 	void ApplyAuthoritativeTick();
-	void TryApplyInitialSnapshot();
-	void PublishInitialSnapshot();
 	void ProcessReplicatedCommands();
+	void SendCurrentSnapshotChunk();
+	void TryFinishInitialSnapshot();
 
 public:
 	UFUNCTION(BlueprintCallable, Category = "Mass|Network")
@@ -172,8 +135,16 @@ private:
 	double SnapshotDiagnosticAccumulatorSeconds = 0.0;
 	int64 LastComparedChecksumTick = -1;
 	int32 LastAppliedSnapshotGeneration = 0;
+	int32 ExpectedClientChunkIndex = 0;
 	uint32 NextCommandSequence = 0;
 	uint32 LastReceivedCommandSequence = 0;
+	TArray<FMassDeterministicEnemyState> ServerSnapshotStates;
+	TArray<FMassDeterministicEnemyState> ClientSnapshotAssembly;
+	int64 PendingSnapshotTick = 0;
+	int64 PendingSnapshotChecksum = 0;
+	uint32 PendingSnapshotCommandSequence = 0;
+	int32 ServerAcknowledgedChunkIndex = INDEX_NONE;
+	static constexpr int32 SnapshotChunkSize = 128;
 	static constexpr double FixedStepSeconds = 0.05;
 
 public:
