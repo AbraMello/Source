@@ -63,6 +63,7 @@ public:
 
 	void SimulateOneTick();
 	void SetAuthoritativeTick(int64 NewAuthoritativeTick);
+	void SetCommandSequenceWatermark(uint32 ReceivedSequence, uint32 RequiredSequence);
 	void EnqueueTargetCommand(const FMassDeterministicTargetCommand& Command);
 
 	/** Client remains paused until the complete initial state has been installed. */
@@ -84,6 +85,8 @@ private:
 	double AccumulatedTimeSeconds = 0.0;
 	uint64 SimulationTick = 0;
 	uint64 AuthoritativeTick = 0;
+	uint32 ReceivedCommandSequence = 0;
+	uint32 RequiredCommandSequence = 0;
 	bool bUseAuthoritativeClock = false;
 	bool bWaitingForInitialSnapshot = false;
 };
