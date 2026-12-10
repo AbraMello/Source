@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "MassDeterministicSimulationSubsystem.h"
 #include "MassDeterministicEnemyVisualizationActor.generated.h"
 
 class UInstancedStaticMeshComponent;
@@ -30,5 +31,5 @@ private:
 	TArray<FIntVector> LastPositionsMM;
 	double UpdateAccumulator = 0.0;
 
-	void RebuildInstances(const TArray<struct FMassDeterministicEnemyState>& States);
+	void RebuildInstances(const TArray<FMassDeterministicEnemyState>& States);
 };
