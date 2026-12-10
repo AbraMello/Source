@@ -176,6 +176,24 @@ void UMassDeterministicSimulationSubsystem::RegisterEnemies(
 	}
 }
 
+bool UMassDeterministicSimulationSubsystem::FindNetworkIDForSpawnKey(
+	const FIntVector& SpawnPositionMM, const FIntVector& TargetMM, int32 SpeedMMPerSecond,
+	const TSet<uint32>& ClaimedIDs, uint32& OutNetworkID) const
+{
+	for (const FMassDeterministicEnemyState& Enemy : Enemies)
+	{
+		if (!ClaimedIDs.Contains(Enemy.NetworkID) &&
+			Enemy.SpawnPositionMM == SpawnPositionMM &&
+			Enemy.TargetMM == TargetMM &&
+			Enemy.SpeedMMPerSecond == FMath::Max(0, SpeedMMPerSecond))
+		{
+			OutNetworkID = Enemy.NetworkID;
+			return true;
+		}
+	}
+	return false;
+}
+
 bool UMassDeterministicSimulationSubsystem::SetEnemyTarget(uint32 NetworkID, const FIntVector& NewTargetMM)
 {
 	const int32 Index = FindEnemyIndex(NetworkID);
@@ -364,6 +382,9 @@ uint64 UMassDeterministicSimulationSubsystem::GetStateChecksum() const
 		Hash = HashInt32(Hash, Enemy.TargetMM.X);
 		Hash = HashInt32(Hash, Enemy.TargetMM.Y);
 		Hash = HashInt32(Hash, Enemy.TargetMM.Z);
+		Hash = HashInt32(Hash, Enemy.SpawnPositionMM.X);
+		Hash = HashInt32(Hash, Enemy.SpawnPositionMM.Y);
+		Hash = HashInt32(Hash, Enemy.SpawnPositionMM.Z);
 		Hash = HashInt32(Hash, Enemy.SpeedMMPerSecond);
 	}
 	return Hash;
