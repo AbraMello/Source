@@ -42,11 +42,12 @@ void UMassDeterministicEnemyProcessor::Execute(
 
 	const bool bIsAuthority = World->GetNetMode() != NM_Client;
 	TArray<FMassDeterministicEnemyState> NewEnemyStates;
+	TSet<uint32> ClaimedNetworkIDs;
 	bool bRegisteredAnyEntities = false;
 
 	// Collect all new entities first, then perform one sorted bulk insertion.
 	EntityQuery.ForEachEntityChunk(Context,
-		[Simulation, bIsAuthority, &NewEnemyStates, &bRegisteredAnyEntities]
+		[Simulation, bIsAuthority, &NewEnemyStates, &ClaimedNetworkIDs, &bRegisteredAnyEntities]
 		(FMassExecutionContext& ChunkContext)
 		{
 			const TArrayView<FMassDeterministicEnemyFragment> EnemyFragments =
@@ -57,10 +58,32 @@ void UMassDeterministicEnemyProcessor::Execute(
 			for (int32 Index = 0; Index < ChunkContext.GetNumEntities(); ++Index)
 			{
 				FMassDeterministicEnemyFragment& Enemy = EnemyFragments[Index];
+				if (!Enemy.bHasSpawnKey)
+				{
+					const FVector SpawnPosition = TransformFragments[Index].GetTransform().GetLocation();
+					Enemy.SpawnPositionMM = FIntVector(
+						FMath::RoundToInt(SpawnPosition.X * 10.0),
+						FMath::RoundToInt(SpawnPosition.Y * 10.0),
+						FMath::RoundToInt(SpawnPosition.Z * 10.0));
+					Enemy.bHasSpawnKey = true;
+				}
+
 				if (Enemy.NetworkID == 0 && bIsAuthority)
 				{
 					Enemy.NetworkID = Simulation->AllocateNetworkID();
 				}
+				if (Enemy.NetworkID == 0 && !bIsAuthority && Simulation->HasInitialSnapshot())
+				{
+					Simulation->FindNetworkIDForSpawnKey(
+						Enemy.SpawnPositionMM, Enemy.TargetMM, Enemy.SpeedMMPerSecond,
+						ClaimedNetworkIDs, Enemy.NetworkID);
+				}
+
+				if (Enemy.NetworkID != 0)
+				{
+					ClaimedNetworkIDs.Add(Enemy.NetworkID);
+				}
+
 				if (Enemy.NetworkID == 0 || Enemy.bRegisteredWithSimulation)
 				{
 					continue;
@@ -76,6 +99,7 @@ void UMassDeterministicEnemyProcessor::Execute(
 						FMath::RoundToInt(Position.Y * 10.0),
 						FMath::RoundToInt(Position.Z * 10.0));
 					State.TargetMM = Enemy.TargetMM;
+					State.SpawnPositionMM = Enemy.SpawnPositionMM;
 					State.SpeedMMPerSecond = Enemy.SpeedMMPerSecond;
 					bRegisteredAnyEntities = true;
 				}
