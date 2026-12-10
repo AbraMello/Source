@@ -57,6 +57,7 @@ public:
 	virtual bool IsTickable() const override;
 
 	bool RegisterEnemy(uint32 NetworkID, const FIntVector& InitialPositionMM, const FIntVector& TargetMM, int32 SpeedMMPerSecond);
+	void RegisterEnemies(const TArray<FMassDeterministicEnemyState>& NewEnemies);
 	bool SetEnemyTarget(uint32 NetworkID, const FIntVector& NewTargetMM);
 	bool UnregisterEnemy(uint32 NetworkID);
 	bool GetEnemyPosition(uint32 NetworkID, FIntVector& OutPositionMM) const;
