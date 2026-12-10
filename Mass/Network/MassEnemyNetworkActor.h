@@ -169,6 +169,7 @@ public:
 private:
 	double TickAccumulatorSeconds = 0.0;
 	double ChecksumAccumulatorSeconds = 0.0;
+	double SnapshotDiagnosticAccumulatorSeconds = 0.0;
 	int64 LastComparedChecksumTick = -1;
 	int32 LastAppliedSnapshotGeneration = 0;
 	uint32 NextCommandSequence = 0;
