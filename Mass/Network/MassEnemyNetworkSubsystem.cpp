@@ -11,7 +11,7 @@ void UMassEnemyNetworkSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	Super::OnWorldBeginPlay(InWorld);
 
 	UWorld* World = &InWorld;
-	if (!IsValid(World) || !World->IsGameWorld())
+	if (!World->IsGameWorld())
 	{
 		return;
 	}
@@ -22,7 +22,7 @@ void UMassEnemyNetworkSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		return;
 	}
 
-	// Reuse an actor already placed or created in this world.
+	// Avoid creating a second network actor if one already exists in this world.
 	for (TActorIterator<AMassEnemyNetworkActor> It(World); It; ++It)
 	{
 		NetworkActor = *It;
