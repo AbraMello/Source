@@ -289,7 +289,9 @@ void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 		{
 			const uint64 LocalTick = Simulation->GetSimulationTick();
-			if (ServerChecksumTick <= LastComparedChecksumTick)
+			// Zero is the default replicated value, not a published checksum.
+			// The server publishes its first real checksum after one second (tick 20).
+			if (ServerChecksumTick <= 0 || ServerChecksumTick <= LastComparedChecksumTick)
 			{
 				return;
 			}
