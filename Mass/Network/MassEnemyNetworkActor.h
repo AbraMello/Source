@@ -6,10 +6,6 @@
 #include "GameFramework/Actor.h"
 #include "MassEnemyNetworkActor.generated.h"
 
-/**
- * Server-owned network anchor for the Mass enemy simulation.
- * This actor is spawned by UMassEnemyNetworkSubsystem and replicated to clients.
- */
 UCLASS()
 class MASS_API AMassEnemyNetworkActor : public AActor
 {
@@ -18,12 +14,25 @@ class MASS_API AMassEnemyNetworkActor : public AActor
 public:
 	AMassEnemyNetworkActor();
 
-	/** Changes whenever a new server session creates this network actor. */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
 	int32 ServerSessionId = 0;
 
+	/** Authoritative fixed-step simulation tick. Replicated to every client. */
+	UPROPERTY(ReplicatedUsing = OnRep_ServerSimulationTick, BlueprintReadOnly, Category = "Mass|Network")
+	int64 ServerSimulationTick = 0;
+
 protected:
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	UFUNCTION()
+	void OnRep_ServerSimulationTick();
+
+	void ApplyAuthoritativeTick();
+
+private:
+	double TickAccumulatorSeconds = 0.0;
+	static constexpr double FixedStepSeconds = 0.05;
 
 public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
