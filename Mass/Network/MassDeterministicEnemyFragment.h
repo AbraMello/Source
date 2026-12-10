@@ -25,6 +25,13 @@ struct MASS_API FMassDeterministicEnemyFragment : public FMassFragment
 	UPROPERTY(EditAnywhere, Category = "Mass|Deterministic")
 	FIntVector TargetMM = FIntVector::ZeroValue;
 
+	/** Immutable quantized spawn location used to match independently-created client Mass entities. */
+	UPROPERTY()
+	FIntVector SpawnPositionMM = FIntVector::ZeroValue;
+
+	UPROPERTY()
+	bool bHasSpawnKey = false;
+
 	UPROPERTY()
 	bool bRegisteredWithSimulation = false;
 };
