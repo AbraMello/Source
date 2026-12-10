@@ -148,10 +148,10 @@ void AMassEnemyNetworkActor::ProcessReplicatedCommands()
 			{
 				SortedCommands.Add(&Item.Command);
 			}
-			SortedCommands.Sort([](const FMassDeterministicTargetCommand& A,
-				const FMassDeterministicTargetCommand& B)
+			SortedCommands.Sort([](const FMassDeterministicTargetCommand* A,
+				const FMassDeterministicTargetCommand* B)
 			{
-				return A.Sequence < B.Sequence;
+				return A && B ? A->Sequence < B->Sequence : A != nullptr;
 			});
 
 			for (const FMassDeterministicTargetCommand* Command : SortedCommands)
@@ -267,6 +267,7 @@ void AMassEnemyNetworkActor::TryApplyInitialSnapshot()
 
 void AMassEnemyNetworkActor::OnRep_ServerSimulationTick()
 {
+	ProcessReplicatedCommands();
 	ApplyAuthoritativeTick();
 }
 
@@ -302,11 +303,12 @@ void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 			if (LocalChecksum != ServerStateChecksum)
 			{
 				UE_LOG(LogTemp, Error,
-					TEXT("MASS LOCKSTEP CHECKSUM MISMATCH: LocalTick=%llu ServerTick=%lld Local=%lld Server=%lld"),
+					TEXT("MASS LOCKSTEP CHECKSUM MISMATCH: LocalTick=%llu ServerTick=%lld Local=%lld Server=%lld. Simulation paused; refresh the server snapshot to resync."),
 					static_cast<unsigned long long>(LocalTick),
 					ServerChecksumTick,
 					LocalChecksum,
 					ServerStateChecksum);
+				Simulation->WaitForInitialSnapshot();
 			}
 			else
 			{
