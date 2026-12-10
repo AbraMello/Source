@@ -4,8 +4,67 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Net/Serialization/FastArraySerializer.h"
 #include "MassDeterministicSimulationSubsystem.h"
 #include "MassEnemyNetworkActor.generated.h"
+
+USTRUCT()
+struct FMassDeterministicEnemySnapshotItem : public FFastArraySerializerItem
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FMassDeterministicEnemyState State;
+};
+
+USTRUCT()
+struct FMassDeterministicEnemySnapshot : public FFastArraySerializer
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TArray<FMassDeterministicEnemySnapshotItem> Items;
+
+	bool NetDeltaSerialize(FNetDeltaSerializeInfo& DeltaParms)
+	{
+		return FFastArraySerializer::FastArrayDeltaSerialize<
+			FMassDeterministicEnemySnapshotItem,
+			FMassDeterministicEnemySnapshot>(Items, DeltaParms, *this);
+	}
+
+	void Reset()
+	{
+		Items.Reset();
+	}
+
+	void SetStates(const TArray<FMassDeterministicEnemyState>& States)
+	{
+		Items.Reset(States.Num());
+		for (const FMassDeterministicEnemyState& State : States)
+		{
+			FMassDeterministicEnemySnapshotItem& Item = Items.AddDefaulted_GetRef();
+			Item.State = State;
+			MarkItemDirty(Item);
+		}
+		MarkArrayDirty();
+	}
+
+	void CopyStates(TArray<FMassDeterministicEnemyState>& OutStates) const
+	{
+		OutStates.Reset(Items.Num());
+		for (const FMassDeterministicEnemySnapshotItem& Item : Items)
+		{
+			OutStates.Add(Item.State);
+		}
+	}
+};
+
+template<>
+struct TStructOpsTypeTraits<FMassDeterministicEnemySnapshot>
+	: public TStructOpsTypeTraitsBase2<FMassDeterministicEnemySnapshot>
+{
+	enum { WithNetDeltaSerializer = true };
+};
 
 UCLASS()
 class MASS_API AMassEnemyNetworkActor : public AActor
@@ -27,15 +86,21 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
 	int64 ServerChecksumTick = 0;
 
-	/** Complete authoritative state, replicated for initial synchronization and late joiners. */
-	UPROPERTY(ReplicatedUsing = OnRep_InitialSnapshot, Transient)
-	TArray<FMassDeterministicEnemyState> InitialSnapshot;
+	/** Fast Array lets Unreal replicate the initial state as delta-serialized records. */
+	UPROPERTY(Replicated)
+	FMassDeterministicEnemySnapshot InitialSnapshot;
 
-	UPROPERTY(ReplicatedUsing = OnRep_InitialSnapshot, BlueprintReadOnly, Category = "Mass|Network")
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
 	int64 InitialSnapshotTick = 0;
 
-	UPROPERTY(ReplicatedUsing = OnRep_InitialSnapshot, BlueprintReadOnly, Category = "Mass|Network")
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
 	int32 InitialSnapshotGeneration = 0;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
+	int32 InitialSnapshotEnemyCount = 0;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
+	int64 InitialSnapshotChecksum = 0;
 
 protected:
 	virtual void BeginPlay() override;
@@ -46,9 +111,6 @@ protected:
 
 	UFUNCTION()
 	void OnRep_ServerStateChecksum();
-
-	UFUNCTION()
-	void OnRep_InitialSnapshot();
 
 	void CheckLocalStateAgainstServer();
 	void ApplyAuthoritativeTick();
