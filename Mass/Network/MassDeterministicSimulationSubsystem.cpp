@@ -45,6 +45,11 @@ namespace
 
 void UMassDeterministicSimulationSubsystem::Tick(float DeltaTime)
 {
+	if (bWaitingForInitialSnapshot)
+	{
+		return;
+	}
+
 	if (bUseAuthoritativeClock)
 	{
 		// Never let clients free-run. They only execute ticks acknowledged by the server.
@@ -176,6 +181,53 @@ void UMassDeterministicSimulationSubsystem::SetAuthoritativeTick(int64 NewAuthor
 {
 	bUseAuthoritativeClock = true;
 	AuthoritativeTick = static_cast<uint64>(FMath::Max<int64>(0, NewAuthoritativeTick));
+}
+
+void UMassDeterministicSimulationSubsystem::WaitForInitialSnapshot()
+{
+	bWaitingForInitialSnapshot = true;
+}
+
+bool UMassDeterministicSimulationSubsystem::ApplyInitialSnapshot(
+	const TArray<FMassDeterministicEnemyState>& Snapshot, uint64 SnapshotTick)
+{
+	TArray<FMassDeterministicEnemyState> ValidatedSnapshot;
+	ValidatedSnapshot.Reserve(Snapshot.Num());
+
+	for (const FMassDeterministicEnemyState& State : Snapshot)
+	{
+		if (State.NetworkID == 0)
+		{
+			return false;
+		}
+		ValidatedSnapshot.Add(State);
+	}
+
+	ValidatedSnapshot.Sort([](const FMassDeterministicEnemyState& A, const FMassDeterministicEnemyState& B)
+	{
+		return A.NetworkID < B.NetworkID;
+	});
+
+	for (int32 Index = 1; Index < ValidatedSnapshot.Num(); ++Index)
+	{
+		if (ValidatedSnapshot[Index - 1].NetworkID == ValidatedSnapshot[Index].NetworkID)
+		{
+			return false;
+		}
+	}
+
+	Enemies = MoveTemp(ValidatedSnapshot);
+	SimulationTick = SnapshotTick;
+	AuthoritativeTick = SnapshotTick;
+	AccumulatedTimeSeconds = 0.0;
+	bUseAuthoritativeClock = true;
+	bWaitingForInitialSnapshot = false;
+	return true;
+}
+
+void UMassDeterministicSimulationSubsystem::CopyState(TArray<FMassDeterministicEnemyState>& OutSnapshot) const
+{
+	OutSnapshot = Enemies;
 }
 
 uint64 UMassDeterministicSimulationSubsystem::GetStateChecksum() const
