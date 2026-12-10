@@ -52,6 +52,21 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 		++ServerSimulationTick;
 		TickAccumulatorSeconds -= FixedStepSeconds;
 		ApplyAuthoritativeTick();
+	}
+
+	// Publish a checksum once per second rather than sending it every simulation tick.
+	if (ChecksumAccumulatorSeconds >= 1.0)
+	{
+		ChecksumAccumulatorSeconds -= 1.0;
+		if (UWorld* World = GetWorld())
+		{
+			if (UMassDeterministicSimulationSubsystem* Simulation =
+				World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
+			{
+				ServerStateChecksum = static_cast<int64>(Simulation->GetStateChecksum());
+				ServerChecksumTick = static_cast<int64>(Simulation->GetSimulationTick());
+			}
+		}
 		ForceNetUpdate();
 	}
 }
@@ -59,6 +74,51 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 void AMassEnemyNetworkActor::OnRep_ServerSimulationTick()
 {
 	ApplyAuthoritativeTick();
+}
+
+void AMassEnemyNetworkActor::OnRep_ServerStateChecksum()
+{
+	CheckLocalStateAgainstServer();
+}
+
+void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
+{
+	if (HasAuthority())
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UMassDeterministicSimulationSubsystem* Simulation =
+			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
+		{
+			const uint64 LocalTick = Simulation->GetSimulationTick();
+			if (LocalTick < static_cast<uint64>(FMath::Max<int64>(0, ServerChecksumTick)))
+			{
+				// The local simulation has not caught up yet. Check again on the next tick.
+				return;
+			}
+
+			const int64 LocalChecksum = static_cast<int64>(Simulation->GetStateChecksum());
+			if (LocalChecksum != ServerStateChecksum)
+			{
+				UE_LOG(LogTemp, Error,
+					TEXT("MASS LOCKSTEP CHECKSUM MISMATCH: LocalTick=%llu ServerTick=%lld Local=%lld Server=%lld"),
+					static_cast<unsigned long long>(LocalTick),
+					ServerChecksumTick,
+					LocalChecksum,
+					ServerStateChecksum);
+			}
+			else
+			{
+				UE_LOG(LogTemp, Verbose,
+					TEXT("MASS LOCKSTEP CHECKSUM OK: Tick=%lld Checksum=%lld"),
+					ServerChecksumTick,
+					ServerStateChecksum);
+			}
+		}
+	}
 }
 
 void AMassEnemyNetworkActor::ApplyAuthoritativeTick()
@@ -79,4 +139,6 @@ void AMassEnemyNetworkActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerSessionId);
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerSimulationTick);
+	DOREPLIFETIME(AMassEnemyNetworkActor, ServerStateChecksum);
+	DOREPLIFETIME(AMassEnemyNetworkActor, ServerChecksumTick);
 }
