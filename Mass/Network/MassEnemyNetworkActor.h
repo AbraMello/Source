@@ -45,6 +45,7 @@ protected:
 private:
 	double TickAccumulatorSeconds = 0.0;
 	double ChecksumAccumulatorSeconds = 0.0;
+	int64 LastComparedChecksumTick = -1;
 	static constexpr double FixedStepSeconds = 0.05;
 
 public:
