@@ -75,8 +75,7 @@ void UMassDeterministicEnemyProcessor::Execute(
 				if (Enemy.NetworkID == 0 && !bIsAuthority && Simulation->HasInitialSnapshot())
 				{
 					Simulation->FindNetworkIDForSpawnKey(
-						Enemy.SpawnPositionMM, Enemy.TargetMM, Enemy.SpeedMMPerSecond,
-						ClaimedNetworkIDs, Enemy.NetworkID);
+						Enemy.SpawnPositionMM, ClaimedNetworkIDs, Enemy.NetworkID);
 				}
 
 				if (Enemy.NetworkID != 0)
