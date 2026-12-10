@@ -6,6 +6,7 @@
 #include "MassEntitySubsystem.h"
 #include "Mass/EntityFragments.h"
 #include "MassDeterministicEnemyFragment.h"
+#include "MassDeterministicEnemyVisualizationActor.h"
 
 namespace
 {
@@ -28,6 +29,12 @@ void UMassDeterministicEnemySpawnSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	}
 
 	SpawnDistantEnemies(InWorld);
+
+	// Dedicated servers keep simulation state only; clients and listen hosts render locally.
+	if (InWorld.GetNetMode() != NM_DedicatedServer)
+	{
+		InWorld.SpawnActor<AMassDeterministicEnemyVisualizationActor>();
+	}
 }
 
 void UMassDeterministicEnemySpawnSubsystem::SpawnDistantEnemies(UWorld& World)
