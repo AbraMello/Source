@@ -3,6 +3,7 @@
 #include "MassDeterministicEnemyProcessor.h"
 
 #include "Mass/EntityFragments.h"
+#include "MassExecutionContext.h"
 #include "MassDeterministicEnemyFragment.h"
 #include "MassDeterministicSimulationSubsystem.h"
 #include "MassEnemyNetworkSubsystem.h"
@@ -50,7 +51,7 @@ void UMassDeterministicEnemyProcessor::Execute(
 		{
 			const TArrayView<FMassDeterministicEnemyFragment> EnemyFragments =
 				ChunkContext.GetMutableFragmentView<FMassDeterministicEnemyFragment>();
-			const TArrayView<FMassTransformFragment> TransformFragments =
+			const TArrayView<FTransformFragment> TransformFragments =
 				ChunkContext.GetMutableFragmentView<FMassTransformFragment>();
 
 			for (int32 Index = 0; Index < ChunkContext.GetNumEntities(); ++Index)
