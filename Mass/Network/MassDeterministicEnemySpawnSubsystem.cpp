@@ -82,11 +82,13 @@ void UMassDeterministicEnemySpawnSubsystem::SpawnDistantEnemies(UWorld& World)
 
 	bHasSpawned = true;
 
+	const int32 GridRows = (DefaultEnemyCount + GridWidth - 1) / GridWidth;
+
 	UE_LOG(LogTemp, Display,
 		TEXT("MASS LOCKSTEP SPAWN COMPLETE: Created=%d NetMode=%d Grid=%dx%d Spacing=%.0fcm"),
 		DefaultEnemyCount,
 		static_cast<int32>(World.GetNetMode()),
 		GridWidth,
-		FMath::DivideAndRoundToInt(DefaultEnemyCount, GridWidth),
+		GridRows,
 		GridSpacingCentimeters);
 }
