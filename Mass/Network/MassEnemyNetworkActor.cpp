@@ -23,7 +23,8 @@ void AMassEnemyNetworkActor::BeginPlay()
 
 	if (HasAuthority())
 	{
-		ServerSessionId = static_cast<uint32>(FGuid::NewGuid().A);
+		// Keep the Blueprint-exposed session ID a positive signed 32-bit value.
+		ServerSessionId = static_cast<int32>(FGuid::NewGuid().A & 0x7fffffff);
 		if (ServerSessionId == 0)
 		{
 			ServerSessionId = 1;
