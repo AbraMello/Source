@@ -6,35 +6,11 @@
 #include "EngineUtils.h"
 #include "MassEnemyNetworkActor.h"
 
-void UMassEnemyNetworkSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+void UMassEnemyNetworkSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
-	Super::Initialize(Collection);
+	Super::OnWorldBeginPlay(InWorld);
 
-	WorldBeginPlayHandle = FWorldDelegates::OnWorldBeginPlay.AddUObject(
-		this,
-		&UMassEnemyNetworkSubsystem::HandleWorldBeginPlay);
-}
-
-void UMassEnemyNetworkSubsystem::Deinitialize()
-{
-	if (WorldBeginPlayHandle.IsValid())
-	{
-		FWorldDelegates::OnWorldBeginPlay.Remove(WorldBeginPlayHandle);
-		WorldBeginPlayHandle.Reset();
-	}
-
-	NetworkActor.Reset();
-
-	Super::Deinitialize();
-}
-
-AMassEnemyNetworkActor* UMassEnemyNetworkSubsystem::GetNetworkActor() const
-{
-	return NetworkActor.Get();
-}
-
-void UMassEnemyNetworkSubsystem::HandleWorldBeginPlay(UWorld* World)
-{
+	UWorld* World = &InWorld;
 	if (!IsValid(World) || !World->IsGameWorld())
 	{
 		return;
@@ -46,7 +22,7 @@ void UMassEnemyNetworkSubsystem::HandleWorldBeginPlay(UWorld* World)
 		return;
 	}
 
-	// Avoid creating a second network actor if one already exists in this world.
+	// Reuse an actor already placed or created in this world.
 	for (TActorIterator<AMassEnemyNetworkActor> It(World); It; ++It)
 	{
 		NetworkActor = *It;
@@ -61,4 +37,9 @@ void UMassEnemyNetworkSubsystem::HandleWorldBeginPlay(UWorld* World)
 		FVector::ZeroVector,
 		FRotator::ZeroRotator,
 		SpawnParameters);
+}
+
+AMassEnemyNetworkActor* UMassEnemyNetworkSubsystem::GetNetworkActor() const
+{
+	return NetworkActor.Get();
 }
