@@ -7,6 +7,24 @@
 #include "MassDeterministicSimulationSubsystem.generated.h"
 
 USTRUCT()
+struct MASS_API FMassDeterministicTargetCommand
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int64 ExecuteTick = 0;
+
+	UPROPERTY()
+	uint32 Sequence = 0;
+
+	UPROPERTY()
+	uint32 NetworkID = 0;
+
+	UPROPERTY()
+	FIntVector TargetMM = FIntVector::ZeroValue;
+};
+
+USTRUCT()
 struct MASS_API FMassDeterministicEnemyState
 {
 	GENERATED_BODY()
@@ -45,6 +63,7 @@ public:
 
 	void SimulateOneTick();
 	void SetAuthoritativeTick(int64 NewAuthoritativeTick);
+	void EnqueueTargetCommand(const FMassDeterministicTargetCommand& Command);
 
 	/** Client remains paused until the complete initial state has been installed. */
 	void WaitForInitialSnapshot();
@@ -61,6 +80,7 @@ private:
 	void SortEnemies();
 
 	TArray<FMassDeterministicEnemyState> Enemies;
+	TArray<FMassDeterministicTargetCommand> PendingCommands;
 	double AccumulatedTimeSeconds = 0.0;
 	uint64 SimulationTick = 0;
 	uint64 AuthoritativeTick = 0;
