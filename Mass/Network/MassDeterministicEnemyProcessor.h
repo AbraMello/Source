@@ -20,4 +20,5 @@ protected:
 
 private:
 	FMassEntityQuery EntityQuery;
+	bool bHasLoggedRegistration = false;
 };
