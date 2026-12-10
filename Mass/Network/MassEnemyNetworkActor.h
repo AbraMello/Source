@@ -117,6 +117,10 @@ protected:
 	void TryApplyInitialSnapshot();
 	void PublishInitialSnapshot();
 
+public:
+	UFUNCTION(BlueprintCallable, Category = "Mass|Network")
+	void RefreshInitialSnapshot();
+
 private:
 	double TickAccumulatorSeconds = 0.0;
 	double ChecksumAccumulatorSeconds = 0.0;
