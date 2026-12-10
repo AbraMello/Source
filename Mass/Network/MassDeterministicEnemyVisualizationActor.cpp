@@ -113,16 +113,22 @@ void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
 			static_cast<double>(State.PositionMM.Y) / 10.0,
 			static_cast<double>(State.PositionMM.Z) / 10.0);
 
-		const FTransform InstanceTransform(FRotator::ZeroRotator, Location, FVector(0.5));
+		const FVector VisibleLocation = Location + FVector(0.0, 0.0, 100.0);
+		const FTransform InstanceTransform(FRotator::ZeroRotator, VisibleLocation, FVector(1.0));
 		EnemyInstances->AddInstance(InstanceTransform);
 		InstanceNetworkIDs.Add(State.NetworkID);
 		LastPositionsMM.Add(State.PositionMM);
 	}
 
+	EnemyInstances->MarkRenderStateDirty();
+	EnemyInstances->UpdateBounds();
+
 	UE_LOG(LogTemp, Display,
-		TEXT("MASS LOCKSTEP VISUALIZATION READY: Instances=%d Mesh=%s FirstLocation=%s Bounds=%s"),
+		TEXT("MASS LOCKSTEP VISUALIZATION READY: Instances=%d Mesh=%s ActorLocation=%s FirstLocation=%s ComponentVisible=%d Bounds=%s"),
 		States.Num(),
 		*GetNameSafe(EnemyInstances->GetStaticMesh()),
+		*GetActorLocation().ToString(),
 		States.IsEmpty() ? TEXT("None") : *FVector(States[0].PositionMM.X / 10.0, States[0].PositionMM.Y / 10.0, States[0].PositionMM.Z / 10.0 + 100.0).ToString(),
+		EnemyInstances->IsVisible() ? 1 : 0,
 		*EnemyInstances->Bounds.GetBox().ToString());
 }
