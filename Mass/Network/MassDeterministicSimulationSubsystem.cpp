@@ -1,0 +1,246 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "MassDeterministicSimulationSubsystem.h"
+
+#include "Stats/Stats.h"
+
+namespace
+{
+	uint64 IntegerSquareRoot(uint64 Value)
+	{
+		uint64 Result = 0;
+		uint64 Bit = uint64(1) << 62;
+
+		while (Bit > Value)
+		{
+			Bit >>= 2;
+		}
+
+		while (Bit != 0)
+		{
+			if (Value >= Result + Bit)
+			{
+				Value -= Result + Bit;
+				Result = (Result >> 1) + Bit;
+			}
+			else
+			{
+				Result >>= 1;
+			}
+
+			Bit >>= 2;
+		}
+
+		return Result;
+	}
+
+	uint64 HashUInt32(uint64 Hash, uint32 Value)
+	{
+		for (int32 ByteIndex = 0; ByteIndex < 4; ++ByteIndex)
+		{
+			Hash ^= static_cast<uint8>((Value >> (ByteIndex * 8)) & 0xff);
+			Hash *= 1099511628211ull;
+		}
+		return Hash;
+	}
+
+	uint64 HashInt32(uint64 Hash, int32 Value)
+	{
+		return HashUInt32(Hash, static_cast<uint32>(Value));
+	}
+}
+
+void UMassDeterministicSimulationSubsystem::Tick(float DeltaTime)
+{
+	if (DeltaTime <= 0.0f)
+	{
+		return;
+	}
+
+	AccumulatedTimeSeconds += static_cast<double>(DeltaTime);
+	constexpr double FixedStepSeconds = static_cast<double>(FixedStepMilliseconds) / 1000.0;
+
+	while (AccumulatedTimeSeconds >= FixedStepSeconds)
+	{
+		SimulateOneTick();
+		AccumulatedTimeSeconds -= FixedStepSeconds;
+	}
+}
+
+TStatId UMassDeterministicSimulationSubsystem::GetStatId() const
+{
+	RETURN_QUICK_DECLARE_CYCLE_STAT(UMassDeterministicSimulationSubsystem, STATGROUP_Tickables);
+}
+
+bool UMassDeterministicSimulationSubsystem::IsTickable() const
+{
+	const UWorld* World = GetWorld();
+	return World && World->IsGameWorld();
+}
+
+bool UMassDeterministicSimulationSubsystem::RegisterEnemy(
+	uint32 NetworkID,
+	const FIntVector& InitialPositionMM,
+	const FIntVector& TargetMM,
+	int32 SpeedMMPerSecond)
+{
+	if (NetworkID == 0)
+	{
+		return false;
+	}
+
+	const int32 ExistingIndex = FindEnemyIndex(NetworkID);
+	if (ExistingIndex != INDEX_NONE)
+	{
+		FMassDeterministicEnemyState& Existing = Enemies[ExistingIndex];
+		Existing.PositionMM = InitialPositionMM;
+		Existing.TargetMM = TargetMM;
+		Existing.SpeedMMPerSecond = FMath::Max(0, SpeedMMPerSecond);
+		return true;
+	}
+
+	FMassDeterministicEnemyState& NewEnemy = Enemies.AddDefaulted_GetRef();
+	NewEnemy.NetworkID = NetworkID;
+	NewEnemy.PositionMM = InitialPositionMM;
+	NewEnemy.TargetMM = TargetMM;
+	NewEnemy.SpeedMMPerSecond = FMath::Max(0, SpeedMMPerSecond);
+
+	SortEnemies();
+	return true;
+}
+
+bool UMassDeterministicSimulationSubsystem::SetEnemyTarget(
+	uint32 NetworkID,
+	const FIntVector& NewTargetMM)
+{
+	const int32 Index = FindEnemyIndex(NetworkID);
+	if (Index == INDEX_NONE)
+	{
+		return false;
+	}
+
+	Enemies[Index].TargetMM = NewTargetMM;
+	return true;
+}
+
+bool UMassDeterministicSimulationSubsystem::UnregisterEnemy(uint32 NetworkID)
+{
+	const int32 Index = FindEnemyIndex(NetworkID);
+	if (Index == INDEX_NONE)
+	{
+		return false;
+	}
+
+	Enemies.RemoveAt(Index, 1, EAllowShrinking::No);
+	return true;
+}
+
+bool UMassDeterministicSimulationSubsystem::GetEnemyPosition(
+	uint32 NetworkID,
+	FIntVector& OutPositionMM) const
+{
+	const int32 Index = FindEnemyIndex(NetworkID);
+	if (Index == INDEX_NONE)
+	{
+		return false;
+	}
+
+	OutPositionMM = Enemies[Index].PositionMM;
+	return true;
+}
+
+void UMassDeterministicSimulationSubsystem::SimulateOneTick()
+{
+	SortEnemies();
+
+	for (FMassDeterministicEnemyState& Enemy : Enemies)
+	{
+		if (Enemy.SpeedMMPerSecond <= 0)
+		{
+			continue;
+		}
+
+		const int64 DeltaX = static_cast<int64>(Enemy.TargetMM.X) - Enemy.PositionMM.X;
+		const int64 DeltaY = static_cast<int64>(Enemy.TargetMM.Y) - Enemy.PositionMM.Y;
+		const int64 DeltaZ = static_cast<int64>(Enemy.TargetMM.Z) - Enemy.PositionMM.Z;
+
+		const uint64 DistanceSquared =
+			static_cast<uint64>(DeltaX * DeltaX) +
+			static_cast<uint64>(DeltaY * DeltaY) +
+			static_cast<uint64>(DeltaZ * DeltaZ);
+
+		if (DistanceSquared == 0)
+		{
+			continue;
+		}
+
+		const uint64 Distance = IntegerSquareRoot(DistanceSquared);
+		if (Distance == 0)
+		{
+			continue;
+		}
+
+		const int64 StepMM = Enemy.SpeedMMPerSecond / SimulationRate;
+		if (StepMM <= 0)
+		{
+			continue;
+		}
+
+		if (Distance <= static_cast<uint64>(StepMM))
+		{
+			Enemy.PositionMM = Enemy.TargetMM;
+			continue;
+		}
+
+		Enemy.PositionMM.X += static_cast<int32>((DeltaX * StepMM) / static_cast<int64>(Distance));
+		Enemy.PositionMM.Y += static_cast<int32>((DeltaY * StepMM) / static_cast<int64>(Distance));
+		Enemy.PositionMM.Z += static_cast<int32>((DeltaZ * StepMM) / static_cast<int64>(Distance));
+	}
+
+	++SimulationTick;
+}
+
+uint64 UMassDeterministicSimulationSubsystem::GetStateChecksum() const
+{
+	constexpr uint64 FNVOffsetBasis = 14695981039346656037ull;
+	uint64 Hash = FNVOffsetBasis;
+
+	Hash = HashUInt32(Hash, static_cast<uint32>(SimulationTick & 0xffffffffull));
+	Hash = HashUInt32(Hash, static_cast<uint32>(SimulationTick >> 32));
+	Hash = HashUInt32(Hash, static_cast<uint32>(Enemies.Num()));
+
+	for (const FMassDeterministicEnemyState& Enemy : Enemies)
+	{
+		Hash = HashUInt32(Hash, Enemy.NetworkID);
+		Hash = HashInt32(Hash, Enemy.PositionMM.X);
+		Hash = HashInt32(Hash, Enemy.PositionMM.Y);
+		Hash = HashInt32(Hash, Enemy.PositionMM.Z);
+		Hash = HashInt32(Hash, Enemy.TargetMM.X);
+		Hash = HashInt32(Hash, Enemy.TargetMM.Y);
+		Hash = HashInt32(Hash, Enemy.TargetMM.Z);
+		Hash = HashInt32(Hash, Enemy.SpeedMMPerSecond);
+	}
+
+	return Hash;
+}
+
+int32 UMassDeterministicSimulationSubsystem::FindEnemyIndex(uint32 NetworkID) const
+{
+	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
+	{
+		if (Enemies[Index].NetworkID == NetworkID)
+		{
+			return Index;
+		}
+	}
+
+	return INDEX_NONE;
+}
+
+void UMassDeterministicSimulationSubsystem::SortEnemies()
+{
+	Enemies.Sort([](const FMassDeterministicEnemyState& A, const FMassDeterministicEnemyState& B)
+	{
+		return A.NetworkID < B.NetworkID;
+	});
+}
