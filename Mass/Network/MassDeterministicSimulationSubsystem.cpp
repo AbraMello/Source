@@ -132,6 +132,12 @@ void UMassDeterministicSimulationSubsystem::RegisterEnemies(
 		return;
 	}
 
+	TArray<FMassDeterministicEnemyState> Additions;
+	Additions.Reserve(NewEnemies.Num());
+	TSet<uint32> AddedIDs;
+	AddedIDs.Reserve(NewEnemies.Num());
+
+	// Existing data remains sorted throughout this pass, so binary lookup is valid.
 	for (const FMassDeterministicEnemyState& NewEnemy : NewEnemies)
 	{
 		if (NewEnemy.NetworkID == 0)
@@ -144,13 +150,18 @@ void UMassDeterministicSimulationSubsystem::RegisterEnemies(
 		{
 			Enemies[ExistingIndex] = NewEnemy;
 		}
-		else
+		else if (!AddedIDs.Contains(NewEnemy.NetworkID))
 		{
-			Enemies.Add(NewEnemy);
+			AddedIDs.Add(NewEnemy.NetworkID);
+			Additions.Add(NewEnemy);
 		}
 	}
 
-	SortEnemies();
+	if (!Additions.IsEmpty())
+	{
+		Enemies.Append(Additions);
+		SortEnemies();
+	}
 }
 
 bool UMassDeterministicSimulationSubsystem::SetEnemyTarget(uint32 NetworkID, const FIntVector& NewTargetMM)
