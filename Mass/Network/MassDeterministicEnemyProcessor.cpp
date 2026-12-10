@@ -12,9 +12,9 @@
 UMassDeterministicEnemyProcessor::UMassDeterministicEnemyProcessor()
 	: EntityQuery(*this)
 {
-	 bAutoRegisterWithProcessingPhases = true;
-	 ProcessingPhase = EMassProcessingPhase::PrePhysics;
-	 ExecutionFlags = (int32)EProcessorExecutionFlags::All;
+	bAutoRegisterWithProcessingPhases = true;
+	ProcessingPhase = EMassProcessingPhase::PrePhysics;
+	ExecutionFlags = (int32)EProcessorExecutionFlags::All;
 }
 
 void UMassDeterministicEnemyProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
@@ -40,10 +40,13 @@ void UMassDeterministicEnemyProcessor::Execute(
 	}
 
 	const bool bIsAuthority = World->GetNetMode() != NM_Client;
+	TArray<FMassDeterministicEnemyState> NewEnemyStates;
 	bool bRegisteredAnyEntities = false;
 
+	// Collect all new entities first, then perform one sorted bulk insertion.
 	EntityQuery.ForEachEntityChunk(EntityManager, Context,
-		[Simulation, bIsAuthority, &bRegisteredAnyEntities](FMassExecutionContext& ChunkContext)
+		[Simulation, bIsAuthority, &NewEnemyStates, &bRegisteredAnyEntities]
+		(FMassExecutionContext& ChunkContext)
 		{
 			const TArrayView<FMassDeterministicEnemyFragment> EnemyFragments =
 				ChunkContext.GetMutableFragmentView<FMassDeterministicEnemyFragment>();
@@ -53,37 +56,61 @@ void UMassDeterministicEnemyProcessor::Execute(
 			for (int32 Index = 0; Index < ChunkContext.GetNumEntities(); ++Index)
 			{
 				FMassDeterministicEnemyFragment& Enemy = EnemyFragments[Index];
-				FMassTransformFragment& TransformFragment = TransformFragments[Index];
+				if (Enemy.NetworkID == 0 || Enemy.bRegisteredWithSimulation)
+				{
+					continue;
+				}
 
+				if (bIsAuthority)
+				{
+					const FVector Position = TransformFragments[Index].GetTransform().GetLocation();
+					FMassDeterministicEnemyState& State = NewEnemyStates.AddDefaulted_GetRef();
+					State.NetworkID = Enemy.NetworkID;
+					State.PositionMM = FIntVector(
+						FMath::RoundToInt(Position.X * 10.0),
+						FMath::RoundToInt(Position.Y * 10.0),
+						FMath::RoundToInt(Position.Z * 10.0));
+					State.TargetMM = Enemy.TargetMM;
+					State.SpeedMMPerSecond = Enemy.SpeedMMPerSecond;
+					bRegisteredAnyEntities = true;
+				}
+
+				Enemy.bRegisteredWithSimulation = true;
+			}
+		});
+
+	if (bIsAuthority && !NewEnemyStates.IsEmpty())
+	{
+		Simulation->RegisterEnemies(NewEnemyStates);
+	}
+
+	// Read the deterministic positions back into the Mass transforms.
+	EntityQuery.ForEachEntityChunk(EntityManager, Context,
+		[Simulation](FMassExecutionContext& ChunkContext)
+		{
+			const TArrayView<FMassDeterministicEnemyFragment> EnemyFragments =
+				ChunkContext.GetMutableFragmentView<FMassDeterministicEnemyFragment>();
+			const TArrayView<FMassTransformFragment> TransformFragments =
+				ChunkContext.GetMutableFragmentView<FMassTransformFragment>();
+
+			for (int32 Index = 0; Index < ChunkContext.GetNumEntities(); ++Index)
+			{
+				const FMassDeterministicEnemyFragment& Enemy = EnemyFragments[Index];
 				if (Enemy.NetworkID == 0)
 				{
 					continue;
 				}
 
-				FVector Position = TransformFragment.GetMutableTransform().GetLocation();
-				const FIntVector PositionMM(
-					FMath::RoundToInt(Position.X * 10.0),
-					FMath::RoundToInt(Position.Y * 10.0),
-					FMath::RoundToInt(Position.Z * 10.0));
-
-				if (!Enemy.bRegisteredWithSimulation)
-				{
-					if (bIsAuthority)
-					{
-						bRegisteredAnyEntities |= Simulation->RegisterEnemy(
-							Enemy.NetworkID, PositionMM, Enemy.TargetMM, Enemy.SpeedMMPerSecond);
-					}
-					Enemy.bRegisteredWithSimulation = true;
-				}
-
 				FIntVector SimulatedPositionMM;
-				if (Simulation->GetEnemyPosition(Enemy.NetworkID, SimulatedPositionMM))
+				if (!Simulation->GetEnemyPosition(Enemy.NetworkID, SimulatedPositionMM))
 				{
-					TransformFragment.GetMutableTransform().SetLocation(FVector(
-						static_cast<double>(SimulatedPositionMM.X) / 10.0,
-						static_cast<double>(SimulatedPositionMM.Y) / 10.0,
-						static_cast<double>(SimulatedPositionMM.Z) / 10.0));
+					continue;
 				}
+
+				TransformFragments[Index].GetMutableTransform().SetLocation(FVector(
+					static_cast<double>(SimulatedPositionMM.X) / 10.0,
+					static_cast<double>(SimulatedPositionMM.Y) / 10.0,
+					static_cast<double>(SimulatedPositionMM.Z) / 10.0));
 			}
 		});
 
