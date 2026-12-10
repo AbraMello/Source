@@ -24,6 +24,13 @@ void AMassEnemyNetworkActor::BeginPlay()
 {
 	Super::BeginPlay();
 
+	UE_LOG(LogTemp, Display,
+		TEXT("MASS LOCKSTEP NETWORK ACTOR BEGIN PLAY: Authority=%d NetMode=%d Role=%d RemoteRole=%d"),
+		HasAuthority() ? 1 : 0,
+		GetWorld() ? static_cast<int32>(GetWorld()->GetNetMode()) : -1,
+		static_cast<int32>(GetLocalRole()),
+		static_cast<int32>(GetRemoteRole()));
+
 	if (HasAuthority())
 	{
 		ServerSessionId = static_cast<int32>(FGuid::NewGuid().A & 0x7fffffff);
@@ -54,6 +61,21 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 
 	if (!HasAuthority())
 	{
+		SnapshotDiagnosticAccumulatorSeconds += static_cast<double>(DeltaSeconds);
+		if (SnapshotDiagnosticAccumulatorSeconds >= 2.0)
+		{
+			SnapshotDiagnosticAccumulatorSeconds -= 2.0;
+			UE_LOG(LogTemp, Display,
+				TEXT("MASS LOCKSTEP CLIENT SNAPSHOT STATUS: Generation=%d AppliedGeneration=%d ItemsReceived=%d Expected=%d SnapshotTick=%lld SnapshotChecksum=%lld ServerTick=%lld ServerChecksumTick=%lld"),
+				InitialSnapshotGeneration,
+				LastAppliedSnapshotGeneration,
+				InitialSnapshot.Items.Num(),
+				InitialSnapshotEnemyCount,
+				InitialSnapshotTick,
+				InitialSnapshotChecksum,
+				ServerSimulationTick,
+				ServerChecksumTick);
+		}
 		TryApplyInitialSnapshot();
 		ProcessReplicatedCommands();
 		ApplyAuthoritativeTick();
@@ -207,6 +229,13 @@ void AMassEnemyNetworkActor::PublishInitialSnapshot()
 			{
 				InitialSnapshotGeneration = 1;
 			}
+
+			UE_LOG(LogTemp, Display,
+				TEXT("MASS LOCKSTEP SERVER SNAPSHOT PUBLISHED: Generation=%d Enemies=%d Tick=%lld Checksum=%lld"),
+				InitialSnapshotGeneration,
+				InitialSnapshotEnemyCount,
+				InitialSnapshotTick,
+				InitialSnapshotChecksum);
 		}
 	}
 }
