@@ -85,9 +85,9 @@ void AMassDeterministicEnemyVisualizationActor::Tick(float DeltaSeconds)
 		const FVector Location(
 			static_cast<double>(State.PositionMM.X) / 10.0,
 			static_cast<double>(State.PositionMM.Y) / 10.0,
-			static_cast<double>(State.PositionMM.Z) / 10.0);
+			static_cast<double>(State.PositionMM.Z) / 10.0 + 100.0);
 
-		const FTransform InstanceTransform(FRotator::ZeroRotator, Location, FVector(0.5));
+		const FTransform InstanceTransform(FRotator::ZeroRotator, Location, FVector(1.0));
 		EnemyInstances->UpdateInstanceTransform(Index, InstanceTransform, false, false, true);
 		LastPositionsMM[Index] = State.PositionMM;
 		bAnyTransformChanged = true;
@@ -120,7 +120,9 @@ void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
 	}
 
 	UE_LOG(LogTemp, Display,
-		TEXT("MASS LOCKSTEP VISUALIZATION READY: Instances=%d Mesh=%s"),
+		TEXT("MASS LOCKSTEP VISUALIZATION READY: Instances=%d Mesh=%s FirstLocation=%s Bounds=%s"),
 		States.Num(),
-		*GetNameSafe(EnemyInstances->GetStaticMesh()));
+		*GetNameSafe(EnemyInstances->GetStaticMesh()),
+		States.IsEmpty() ? TEXT("None") : *FVector(States[0].PositionMM.X / 10.0, States[0].PositionMM.Y / 10.0, States[0].PositionMM.Z / 10.0 + 100.0).ToString(),
+		*EnemyInstances->Bounds.GetBox().ToString());
 }
