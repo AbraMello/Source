@@ -92,9 +92,18 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 	}
 }
 
+void AMassEnemyNetworkActor::RefreshInitialSnapshot()
+{
+	if (HasAuthority())
+	{
+		PublishInitialSnapshot();
+		ForceNetUpdate();
+	}
+}
+
 void AMassEnemyNetworkActor::PublishInitialSnapshot()
 {
-	if (!HasAuthority() || InitialSnapshotGeneration > 0)
+	if (!HasAuthority())
 	{
 		return;
 	}
