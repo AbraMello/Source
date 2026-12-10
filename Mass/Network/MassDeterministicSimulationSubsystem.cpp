@@ -101,10 +101,21 @@ bool UMassDeterministicSimulationSubsystem::IsTickable() const
 	return World && World->IsGameWorld();
 }
 
+uint32 UMassDeterministicSimulationSubsystem::AllocateNetworkID()
+{
+	if (NextNetworkID == 0 || NextNetworkID == MAX_uint32)
+	{
+		UE_LOG(LogTemp, Fatal, TEXT("MASS LOCKSTEP: NetworkID space exhausted"));
+		return 0;
+	}
+	return NextNetworkID++;
+}
+
 bool UMassDeterministicSimulationSubsystem::RegisterEnemy(uint32 NetworkID, const FIntVector& InitialPositionMM, const FIntVector& TargetMM, int32 SpeedMMPerSecond)
 {
 	if (NetworkID == 0) return false;
 
+	NextNetworkID = FMath::Max(NextNetworkID, NetworkID + 1);
 	const int32 ExistingIndex = FindEnemyIndex(NetworkID);
 	if (ExistingIndex != INDEX_NONE)
 	{
@@ -145,6 +156,7 @@ void UMassDeterministicSimulationSubsystem::RegisterEnemies(
 			continue;
 		}
 
+		NextNetworkID = FMath::Max(NextNetworkID, NewEnemy.NetworkID + 1);
 		const int32 ExistingIndex = FindEnemyIndex(NewEnemy.NetworkID);
 		if (ExistingIndex != INDEX_NONE)
 		{
@@ -313,6 +325,14 @@ bool UMassDeterministicSimulationSubsystem::ApplyInitialSnapshot(
 	}
 
 	Enemies = MoveTemp(ValidatedSnapshot);
+	NextNetworkID = 1;
+	for (const FMassDeterministicEnemyState& State : Enemies)
+	{
+		if (State.NetworkID >= NextNetworkID && State.NetworkID != MAX_uint32)
+		{
+			NextNetworkID = State.NetworkID + 1;
+		}
+	}
 	PendingCommands.Reset();
 	SimulationTick = SnapshotTick;
 	AuthoritativeTick = SnapshotTick;
