@@ -91,7 +91,7 @@ void UMassDeterministicEnemyProcessor::Execute(
 		{
 			const TArrayView<FMassDeterministicEnemyFragment> EnemyFragments =
 				ChunkContext.GetMutableFragmentView<FMassDeterministicEnemyFragment>();
-			const TArrayView<FMassTransformFragment> TransformFragments =
+			const TArrayView<FTransformFragment> TransformFragments =
 				ChunkContext.GetMutableFragmentView<FTransformFragment>();
 
 			for (int32 Index = 0; Index < ChunkContext.GetNumEntities(); ++Index)
