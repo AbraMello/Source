@@ -38,9 +38,7 @@ void AMassEnemyNetworkActor::BeginPlay()
 		{
 			ServerSessionId = 1;
 		}
-
-		PublishInitialSnapshot();
-		ForceNetUpdate();
+		RefreshInitialSnapshot();
 	}
 	else if (UWorld* World = GetWorld())
 	{
@@ -52,7 +50,6 @@ void AMassEnemyNetworkActor::BeginPlay()
 	}
 
 	ApplyAuthoritativeTick();
-	TryApplyInitialSnapshot();
 }
 
 void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
@@ -66,17 +63,17 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 		{
 			SnapshotDiagnosticAccumulatorSeconds -= 2.0;
 			UE_LOG(LogTemp, Display,
-				TEXT("MASS LOCKSTEP CLIENT SNAPSHOT STATUS: Generation=%d AppliedGeneration=%d ItemsReceived=%d Expected=%d SnapshotTick=%lld SnapshotChecksum=%lld ServerTick=%lld ServerChecksumTick=%lld"),
-				InitialSnapshotGeneration,
+				TEXT("MASS LOCKSTEP CLIENT SNAPSHOT STATUS: Generation=%d AppliedGeneration=%d ItemsReceived=%d Expected=%d NextChunk=%d/%d SnapshotTick=%lld ServerTick=%lld"),
+				ServerSnapshotGeneration,
 				LastAppliedSnapshotGeneration,
-				InitialSnapshot.Items.Num(),
-				InitialSnapshotEnemyCount,
-				InitialSnapshotTick,
-				InitialSnapshotChecksum,
-				ServerSimulationTick,
-				ServerChecksumTick);
+				ClientSnapshotAssembly.Num(),
+				PendingSnapshotEnemyCount,
+				ExpectedClientChunkIndex,
+				PendingSnapshotChunkCount,
+				PendingSnapshotTick,
+				ServerSimulationTick);
 		}
-		TryApplyInitialSnapshot();
+
 		ProcessReplicatedCommands();
 		ApplyAuthoritativeTick();
 		CheckLocalStateAgainstServer();
@@ -113,6 +110,29 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 		}
 
 		ForceNetUpdate();
+	}
+
+	if (!ServerSnapshotStates.IsEmpty() &&
+		NextServerChunkIndex < (ServerSnapshotStates.Num() + SnapshotChunkSize - 1) / SnapshotChunkSize)
+	{
+		if (SnapshotStartDelaySeconds > 0.0)
+		{
+			SnapshotStartDelaySeconds -= static_cast<double>(DeltaSeconds);
+			if (SnapshotStartDelaySeconds <= 0.0)
+			{
+				SnapshotSendAccumulatorSeconds = SnapshotChunkIntervalSeconds;
+			}
+		}
+		else
+		{
+			SnapshotSendAccumulatorSeconds += static_cast<double>(DeltaSeconds);
+		}
+
+		if (SnapshotSendAccumulatorSeconds >= SnapshotChunkIntervalSeconds)
+		{
+			SnapshotSendAccumulatorSeconds -= SnapshotChunkIntervalSeconds;
+			SendNextSnapshotChunk();
+		}
 	}
 }
 
@@ -196,71 +216,160 @@ void AMassEnemyNetworkActor::ProcessReplicatedCommands()
 
 void AMassEnemyNetworkActor::RefreshInitialSnapshot()
 {
-	if (HasAuthority())
-	{
-		PublishInitialSnapshot();
-		ForceNetUpdate();
-	}
-}
-
-void AMassEnemyNetworkActor::PublishInitialSnapshot()
-{
 	if (!HasAuthority())
 	{
 		return;
 	}
 
-	if (UWorld* World = GetWorld())
+	UWorld* World = GetWorld();
+	UMassDeterministicSimulationSubsystem* Simulation = World
+		? World->GetSubsystem<UMassDeterministicSimulationSubsystem>()
+		: nullptr;
+	if (!Simulation)
 	{
-		if (UMassDeterministicSimulationSubsystem* Simulation =
-			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
-		{
-			TArray<FMassDeterministicEnemyState> States;
-			Simulation->CopyState(States);
+		return;
+	}
 
-			// The network actor can begin play before the Mass spawner and processor.
-			// Never publish an empty generation: clients could accept it as their
-			// initial state before the real 9,950-enemy snapshot is ready.
-			if (States.IsEmpty())
-			{
-				UE_LOG(LogTemp, Display,
-					TEXT("MASS LOCKSTEP SERVER SNAPSHOT DEFERRED: simulation has no registered enemies yet."));
-				return;
-			}
+	TArray<FMassDeterministicEnemyState> States;
+	Simulation->CopyState(States);
+	if (States.IsEmpty())
+	{
+		UE_LOG(LogTemp, Display,
+			TEXT("MASS LOCKSTEP SERVER SNAPSHOT DEFERRED: simulation has no registered enemies yet."));
+		return;
+	}
 
-			InitialSnapshot.SetStates(States);
-			InitialSnapshotTick = static_cast<int64>(Simulation->GetSimulationTick());
-			InitialSnapshotCommandSequence = ServerCommandSequence;
-			InitialSnapshotEnemyCount = States.Num();
-			InitialSnapshotChecksum = static_cast<int64>(Simulation->GetStateChecksum());
+	ServerSnapshotStates = MoveTemp(States);
+	++ServerSnapshotGeneration;
+	if (ServerSnapshotGeneration <= 0)
+	{
+		ServerSnapshotGeneration = 1;
+	}
 
-			++InitialSnapshotGeneration;
-			if (InitialSnapshotGeneration <= 0)
-			{
-				InitialSnapshotGeneration = 1;
-			}
+	PendingSnapshotTick = static_cast<int64>(Simulation->GetSimulationTick());
+	PendingSnapshotCommandSequence = ServerCommandSequence;
+	PendingSnapshotChecksum = static_cast<int64>(Simulation->GetStateChecksum());
+	PendingSnapshotEnemyCount = ServerSnapshotStates.Num();
+	PendingSnapshotChunkCount =
+		(PendingSnapshotEnemyCount + SnapshotChunkSize - 1) / SnapshotChunkSize;
 
-			UE_LOG(LogTemp, Display,
-				TEXT("MASS LOCKSTEP SERVER SNAPSHOT PUBLISHED: Generation=%d Enemies=%d Tick=%lld Checksum=%lld"),
-				InitialSnapshotGeneration,
-				InitialSnapshotEnemyCount,
-				InitialSnapshotTick,
-				InitialSnapshotChecksum);
-		}
+	NextServerChunkIndex = 0;
+	SnapshotStartDelaySeconds = 1.5;
+	SnapshotSendAccumulatorSeconds = 0.0;
+
+	UE_LOG(LogTemp, Display,
+		TEXT("MASS LOCKSTEP SERVER SNAPSHOT QUEUED: Generation=%d Enemies=%d Chunks=%d ChunkSize=%d Tick=%lld Checksum=%lld"),
+		ServerSnapshotGeneration,
+		PendingSnapshotEnemyCount,
+		PendingSnapshotChunkCount,
+		SnapshotChunkSize,
+		PendingSnapshotTick,
+		PendingSnapshotChecksum);
+
+	ForceNetUpdate();
+}
+
+void AMassEnemyNetworkActor::SendNextSnapshotChunk()
+{
+	if (!HasAuthority() || ServerSnapshotStates.IsEmpty() ||
+		NextServerChunkIndex >= PendingSnapshotChunkCount)
+	{
+		return;
+	}
+
+	FMassDeterministicSnapshotChunk Chunk;
+	Chunk.Generation = ServerSnapshotGeneration;
+	Chunk.ChunkIndex = NextServerChunkIndex;
+	Chunk.ChunkCount = PendingSnapshotChunkCount;
+	Chunk.TotalEnemyCount = PendingSnapshotEnemyCount;
+	Chunk.SnapshotTick = PendingSnapshotTick;
+	Chunk.SnapshotChecksum = PendingSnapshotChecksum;
+	Chunk.CommandSequence = PendingSnapshotCommandSequence;
+
+	const int32 StartIndex = NextServerChunkIndex * SnapshotChunkSize;
+	const int32 EndIndex = FMath::Min(StartIndex + SnapshotChunkSize, ServerSnapshotStates.Num());
+	Chunk.States.Reserve(EndIndex - StartIndex);
+	for (int32 Index = StartIndex; Index < EndIndex; ++Index)
+	{
+		Chunk.States.Add(ServerSnapshotStates[Index]);
+	}
+
+	MulticastReceiveSnapshotChunk(Chunk);
+
+	UE_LOG(LogTemp, Verbose,
+		TEXT("MASS LOCKSTEP SERVER SNAPSHOT CHUNK SENT: Generation=%d Chunk=%d/%d Entries=%d"),
+		Chunk.Generation, Chunk.ChunkIndex + 1, Chunk.ChunkCount, Chunk.States.Num());
+
+	++NextServerChunkIndex;
+}
+
+void AMassEnemyNetworkActor::MulticastReceiveSnapshotChunk_Implementation(
+	const FMassDeterministicSnapshotChunk& Chunk)
+{
+	// The server sends the reliable multicast; only remote clients assemble it.
+	if (HasAuthority() || Chunk.Generation <= LastAppliedSnapshotGeneration ||
+		Chunk.Generation <= 0 || Chunk.ChunkCount <= 0 ||
+		Chunk.ChunkIndex < 0 || Chunk.ChunkIndex >= Chunk.ChunkCount)
+	{
+		return;
+	}
+
+	if (Chunk.Generation > ServerSnapshotGeneration)
+	{
+		ServerSnapshotGeneration = Chunk.Generation;
+		ExpectedClientChunkIndex = 0;
+		ClientSnapshotAssembly.Reset();
+		PendingSnapshotEnemyCount = Chunk.TotalEnemyCount;
+		PendingSnapshotChunkCount = Chunk.ChunkCount;
+		PendingSnapshotTick = Chunk.SnapshotTick;
+		PendingSnapshotChecksum = Chunk.SnapshotChecksum;
+		PendingSnapshotCommandSequence = Chunk.CommandSequence;
+	}
+
+	if (Chunk.Generation != ServerSnapshotGeneration)
+	{
+		return;
+	}
+
+	// Reliable multicast RPCs are ordered. Ignore duplicates; do not accept gaps.
+	if (Chunk.ChunkIndex < ExpectedClientChunkIndex)
+	{
+		return;
+	}
+	if (Chunk.ChunkIndex != ExpectedClientChunkIndex)
+	{
+		UE_LOG(LogTemp, Error,
+			TEXT("MASS LOCKSTEP SNAPSHOT CHUNK ORDER ERROR: Expected=%d Received=%d"),
+			ExpectedClientChunkIndex, Chunk.ChunkIndex);
+		return;
+	}
+
+	ClientSnapshotAssembly.Append(Chunk.States);
+	++ExpectedClientChunkIndex;
+
+	UE_LOG(LogTemp, Display,
+		TEXT("MASS LOCKSTEP CLIENT SNAPSHOT CHUNK RECEIVED: Generation=%d Chunk=%d/%d Entries=%d TotalReceived=%d/%d"),
+		Chunk.Generation,
+		Chunk.ChunkIndex + 1,
+		Chunk.ChunkCount,
+		Chunk.States.Num(),
+		ClientSnapshotAssembly.Num(),
+		PendingSnapshotEnemyCount);
+
+	if (ExpectedClientChunkIndex == PendingSnapshotChunkCount)
+	{
+		TryFinishInitialSnapshot(Chunk);
 	}
 }
 
-void AMassEnemyNetworkActor::TryApplyInitialSnapshot()
+void AMassEnemyNetworkActor::TryFinishInitialSnapshot(
+	const FMassDeterministicSnapshotChunk& FinalChunk)
 {
-	if (HasAuthority() || InitialSnapshotGeneration <= LastAppliedSnapshotGeneration)
+	if (ClientSnapshotAssembly.Num() != PendingSnapshotEnemyCount)
 	{
-		return;
-	}
-
-	// A zero count is the uninitialized/early-startup state, never a valid
-	// initial snapshot for this simulation.
-	if (InitialSnapshotEnemyCount <= 0 || InitialSnapshot.Items.Num() != InitialSnapshotEnemyCount)
-	{
+		UE_LOG(LogTemp, Error,
+			TEXT("MASS LOCKSTEP SNAPSHOT COUNT ERROR: Received=%d Expected=%d"),
+			ClientSnapshotAssembly.Num(), PendingSnapshotEnemyCount);
 		return;
 	}
 
@@ -269,39 +378,36 @@ void AMassEnemyNetworkActor::TryApplyInitialSnapshot()
 		if (UMassDeterministicSimulationSubsystem* Simulation =
 			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 		{
-			TArray<FMassDeterministicEnemyState> States;
-			InitialSnapshot.CopyStates(States);
-
 			if (!Simulation->ApplyInitialSnapshot(
-				States, static_cast<uint64>(FMath::Max<int64>(0, InitialSnapshotTick))))
+				ClientSnapshotAssembly,
+				static_cast<uint64>(FMath::Max<int64>(0, PendingSnapshotTick))))
 			{
 				UE_LOG(LogTemp, Error, TEXT("MASS LOCKSTEP INITIAL SNAPSHOT REJECTED"));
 				return;
 			}
 
-			const int64 LocalSnapshotChecksum =
-				static_cast<int64>(Simulation->GetStateChecksum());
-
-			if (LocalSnapshotChecksum != InitialSnapshotChecksum)
+			const int64 LocalChecksum = static_cast<int64>(Simulation->GetStateChecksum());
+			if (LocalChecksum != PendingSnapshotChecksum)
 			{
 				UE_LOG(LogTemp, Error,
 					TEXT("MASS LOCKSTEP SNAPSHOT CHECKSUM MISMATCH: Generation=%d Local=%lld Server=%lld"),
-					InitialSnapshotGeneration, LocalSnapshotChecksum, InitialSnapshotChecksum);
-
-				// Do not release the simulation clock with a corrupted/incomplete snapshot.
-				LastAppliedSnapshotGeneration = InitialSnapshotGeneration;
+					ServerSnapshotGeneration, LocalChecksum, PendingSnapshotChecksum);
 				Simulation->WaitForInitialSnapshot();
 				return;
 			}
 
-			LastAppliedSnapshotGeneration = InitialSnapshotGeneration;
+			LastAppliedSnapshotGeneration = ServerSnapshotGeneration;
 			LastReceivedCommandSequence = FMath::Max(
-				LastReceivedCommandSequence, InitialSnapshotCommandSequence);
+				LastReceivedCommandSequence, PendingSnapshotCommandSequence);
 			ApplyAuthoritativeTick();
 
-			UE_LOG(LogTemp, Log,
-				TEXT("MASS LOCKSTEP INITIAL SNAPSHOT APPLIED: Generation=%d Enemies=%d Tick=%lld Checksum=%lld"),
-				InitialSnapshotGeneration, States.Num(), InitialSnapshotTick, InitialSnapshotChecksum);
+			UE_LOG(LogTemp, Display,
+				TEXT("MASS LOCKSTEP INITIAL SNAPSHOT APPLIED: Generation=%d Enemies=%d Chunks=%d Tick=%lld Checksum=%lld"),
+				ServerSnapshotGeneration,
+				ClientSnapshotAssembly.Num(),
+				PendingSnapshotChunkCount,
+				PendingSnapshotTick,
+				PendingSnapshotChecksum);
 		}
 	}
 }
@@ -330,8 +436,6 @@ void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 		{
 			const uint64 LocalTick = Simulation->GetSimulationTick();
-			// Zero is the default replicated value, not a published checksum.
-			// The server publishes its first real checksum after one second (tick 20).
 			if (ServerChecksumTick <= 0 || ServerChecksumTick <= LastComparedChecksumTick)
 			{
 				return;
@@ -346,7 +450,7 @@ void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 			if (LocalChecksum != ServerStateChecksum)
 			{
 				UE_LOG(LogTemp, Error,
-					TEXT("MASS LOCKSTEP CHECKSUM MISMATCH: LocalTick=%llu ServerTick=%lld Local=%lld Server=%lld. Simulation paused; refresh the server snapshot to resync."),
+					TEXT("MASS LOCKSTEP CHECKSUM MISMATCH: LocalTick=%llu ServerTick=%lld Local=%lld Server=%lld. Simulation paused."),
 					static_cast<unsigned long long>(LocalTick),
 					ServerChecksumTick,
 					LocalChecksum,
@@ -389,12 +493,6 @@ void AMassEnemyNetworkActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerSimulationTick);
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerStateChecksum);
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerChecksumTick);
-	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshot);
 	DOREPLIFETIME(AMassEnemyNetworkActor, TargetCommands);
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerCommandSequence);
-	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotCommandSequence);
-	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotTick);
-	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotGeneration);
-	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotEnemyCount);
-	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotChecksum);
 }
