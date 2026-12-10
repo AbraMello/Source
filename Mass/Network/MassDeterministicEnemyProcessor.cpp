@@ -44,10 +44,13 @@ void UMassDeterministicEnemyProcessor::Execute(
 	TArray<FMassDeterministicEnemyState> NewEnemyStates;
 	TSet<uint32> ClaimedNetworkIDs;
 	bool bRegisteredAnyEntities = false;
+	int32 AssignedNetworkIDs = 0;
+	int32 UnmatchedEntities = 0;
 
 	// Collect all new entities first, then perform one sorted bulk insertion.
 	EntityQuery.ForEachEntityChunk(Context,
-		[Simulation, bIsAuthority, &NewEnemyStates, &ClaimedNetworkIDs, &bRegisteredAnyEntities]
+		[Simulation, bIsAuthority, &NewEnemyStates, &ClaimedNetworkIDs,
+			&bRegisteredAnyEntities, &AssignedNetworkIDs, &UnmatchedEntities]
 		(FMassExecutionContext& ChunkContext)
 		{
 			const TArrayView<FMassDeterministicEnemyFragment> EnemyFragments =
@@ -81,6 +84,11 @@ void UMassDeterministicEnemyProcessor::Execute(
 				if (Enemy.NetworkID != 0)
 				{
 					ClaimedNetworkIDs.Add(Enemy.NetworkID);
+					++AssignedNetworkIDs;
+				}
+				else if (!bIsAuthority && Simulation->HasInitialSnapshot())
+				{
+					++UnmatchedEntities;
 				}
 
 				if (Enemy.NetworkID == 0 || Enemy.bRegisteredWithSimulation)
@@ -152,5 +160,18 @@ void UMassDeterministicEnemyProcessor::Execute(
 				NetworkActor->RefreshInitialSnapshot();
 			}
 		}
+	}
+
+	if (!bHasLoggedRegistration &&
+		((bIsAuthority && !NewEnemyStates.IsEmpty()) || (!bIsAuthority && AssignedNetworkIDs > 0)))
+	{
+		UE_LOG(LogTemp, Display,
+			TEXT("MASS LOCKSTEP PROCESSOR ACTIVE: NetMode=%d AssignedIDs=%d NewlyRegistered=%d SimulationEnemies=%d Unmatched=%d"),
+			static_cast<int32>(World->GetNetMode()),
+			AssignedNetworkIDs,
+			NewEnemyStates.Num(),
+			Simulation->GetEnemyCount(),
+			UnmatchedEntities);
+		bHasLoggedRegistration = true;
 	}
 }
