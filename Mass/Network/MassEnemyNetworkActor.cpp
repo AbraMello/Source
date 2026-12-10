@@ -13,8 +13,8 @@ AMassEnemyNetworkActor::AMassEnemyNetworkActor()
 	bNetLoadOnClient = false;
 	SetReplicateMovement(false);
 
-	NetUpdateFrequency = 10.0f;
-	MinNetUpdateFrequency = 2.0f;
+	SetNetUpdateFrequency(10.0f);
+	SetMinNetUpdateFrequency(2.0f);
 }
 
 void AMassEnemyNetworkActor::BeginPlay()
