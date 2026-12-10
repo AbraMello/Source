@@ -146,12 +146,12 @@ bool UMassDeterministicSimulationSubsystem::GetEnemyPosition(uint32 NetworkID, F
 void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 {
 	const uint64 NextTick = SimulationTick + 1;
-	for (int32 CommandIndex = PendingCommands.Num() - 1; CommandIndex >= 0; --CommandIndex)
+	for (int32 CommandIndex = 0; CommandIndex < PendingCommands.Num();)
 	{
 		const FMassDeterministicTargetCommand& Command = PendingCommands[CommandIndex];
 		if (Command.ExecuteTick > static_cast<int64>(NextTick))
 		{
-			continue;
+			break;
 		}
 
 		const int32 EnemyIndex = FindEnemyIndex(Command.NetworkID);
@@ -203,7 +203,8 @@ void UMassDeterministicSimulationSubsystem::SetAuthoritativeTick(int64 NewAuthor
 void UMassDeterministicSimulationSubsystem::EnqueueTargetCommand(
 	const FMassDeterministicTargetCommand& Command)
 {
-	if (Command.NetworkID == 0 || Command.Sequence == 0)
+	if (Command.NetworkID == 0 || Command.Sequence == 0 ||
+		Command.ExecuteTick <= static_cast<int64>(SimulationTick))
 	{
 		return;
 	}
