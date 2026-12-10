@@ -47,6 +47,7 @@ private:
 	void SortEnemies();
 
 	TArray<FMassDeterministicEnemyState> Enemies;
+	double AccumulatedTimeSeconds = 0.0;
 	uint64 SimulationTick = 0;
 	uint64 AuthoritativeTick = 0;
 	bool bUseAuthoritativeClock = false;
