@@ -110,7 +110,7 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 	FMassDeterministicTargetCommand Command;
 	Command.ExecuteTick = ServerSimulationTick + 1;
 	Command.Sequence = NextCommandSequence;
-	ServerCommandSequence = static_cast<int32>(NextCommandSequence);
+	ServerCommandSequence = NextCommandSequence;
 	Command.NetworkID = static_cast<uint32>(NetworkID);
 	Command.TargetMM = NewTargetMM;
 
@@ -255,7 +255,7 @@ void AMassEnemyNetworkActor::TryApplyInitialSnapshot()
 
 			LastAppliedSnapshotGeneration = InitialSnapshotGeneration;
 			LastReceivedCommandSequence = FMath::Max(
-				LastReceivedCommandSequence, static_cast<uint32>(InitialSnapshotCommandSequence));
+				LastReceivedCommandSequence, InitialSnapshotCommandSequence);
 			ApplyAuthoritativeTick();
 
 			UE_LOG(LogTemp, Log,
@@ -331,7 +331,7 @@ void AMassEnemyNetworkActor::ApplyAuthoritativeTick()
 			if (!HasAuthority())
 			{
 				Simulation->SetCommandSequenceWatermark(
-					LastReceivedCommandSequence, static_cast<uint32>(FMath::Max(0, ServerCommandSequence)));
+					LastReceivedCommandSequence, ServerCommandSequence);
 			}
 			Simulation->SetAuthoritativeTick(ServerSimulationTick);
 		}
