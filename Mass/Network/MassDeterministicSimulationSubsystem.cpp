@@ -124,6 +124,35 @@ bool UMassDeterministicSimulationSubsystem::RegisterEnemy(uint32 NetworkID, cons
 	return true;
 }
 
+void UMassDeterministicSimulationSubsystem::RegisterEnemies(
+	const TArray<FMassDeterministicEnemyState>& NewEnemies)
+{
+	if (NewEnemies.IsEmpty())
+	{
+		return;
+	}
+
+	for (const FMassDeterministicEnemyState& NewEnemy : NewEnemies)
+	{
+		if (NewEnemy.NetworkID == 0)
+		{
+			continue;
+		}
+
+		const int32 ExistingIndex = FindEnemyIndex(NewEnemy.NetworkID);
+		if (ExistingIndex != INDEX_NONE)
+		{
+			Enemies[ExistingIndex] = NewEnemy;
+		}
+		else
+		{
+			Enemies.Add(NewEnemy);
+		}
+	}
+
+	SortEnemies();
+}
+
 bool UMassDeterministicSimulationSubsystem::SetEnemyTarget(uint32 NetworkID, const FIntVector& NewTargetMM)
 {
 	const int32 Index = FindEnemyIndex(NetworkID);
@@ -167,7 +196,6 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		PendingCommands.RemoveAt(CommandIndex, 1, EAllowShrinking::No);
 	}
 
-	SortEnemies();
 	for (FMassDeterministicEnemyState& Enemy : Enemies)
 	{
 		if (Enemy.SpeedMMPerSecond <= 0) continue;
@@ -312,10 +340,28 @@ uint64 UMassDeterministicSimulationSubsystem::GetStateChecksum() const
 
 int32 UMassDeterministicSimulationSubsystem::FindEnemyIndex(uint32 NetworkID) const
 {
-	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
+	int32 First = 0;
+	int32 Last = Enemies.Num() - 1;
+
+	while (First <= Last)
 	{
-		if (Enemies[Index].NetworkID == NetworkID) return Index;
+		const int32 Middle = First + ((Last - First) / 2);
+		const uint32 MiddleID = Enemies[Middle].NetworkID;
+
+		if (MiddleID == NetworkID)
+		{
+			return Middle;
+		}
+		if (MiddleID < NetworkID)
+		{
+			First = Middle + 1;
+		}
+		else
+		{
+			Last = Middle - 1;
+		}
 	}
+
 	return INDEX_NONE;
 }
 
