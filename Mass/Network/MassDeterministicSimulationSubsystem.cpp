@@ -10,12 +10,7 @@ namespace
 	{
 		uint64 Result = 0;
 		uint64 Bit = uint64(1) << 62;
-
-		while (Bit > Value)
-		{
-			Bit >>= 2;
-		}
-
+		while (Bit > Value) Bit >>= 2;
 		while (Bit != 0)
 		{
 			if (Value >= Result + Bit)
@@ -27,10 +22,8 @@ namespace
 			{
 				Result >>= 1;
 			}
-
 			Bit >>= 2;
 		}
-
 		return Result;
 	}
 
@@ -52,19 +45,19 @@ namespace
 
 void UMassDeterministicSimulationSubsystem::Tick(float DeltaTime)
 {
-	if (DeltaTime <= 0.0f)
+	if (bUseAuthoritativeClock)
 	{
+		// Never let clients free-run. They only execute ticks acknowledged by the server.
+		while (SimulationTick < AuthoritativeTick)
+		{
+			SimulateOneTick();
+		}
 		return;
 	}
 
-	AccumulatedTimeSeconds += static_cast<double>(DeltaTime);
-	constexpr double FixedStepSeconds = static_cast<double>(FixedStepMilliseconds) / 1000.0;
-
-	while (AccumulatedTimeSeconds >= FixedStepSeconds)
-	{
-		SimulateOneTick();
-		AccumulatedTimeSeconds -= FixedStepSeconds;
-	}
+	// Standalone/editor fallback until a network anchor enables server-clock mode.
+	static constexpr double FixedStepSeconds = static_cast<double>(FixedStepMilliseconds) / 1000.0;
+	static_cast<void>(DeltaTime);
 }
 
 TStatId UMassDeterministicSimulationSubsystem::GetStatId() const
@@ -78,16 +71,9 @@ bool UMassDeterministicSimulationSubsystem::IsTickable() const
 	return World && World->IsGameWorld();
 }
 
-bool UMassDeterministicSimulationSubsystem::RegisterEnemy(
-	uint32 NetworkID,
-	const FIntVector& InitialPositionMM,
-	const FIntVector& TargetMM,
-	int32 SpeedMMPerSecond)
+bool UMassDeterministicSimulationSubsystem::RegisterEnemy(uint32 NetworkID, const FIntVector& InitialPositionMM, const FIntVector& TargetMM, int32 SpeedMMPerSecond)
 {
-	if (NetworkID == 0)
-	{
-		return false;
-	}
+	if (NetworkID == 0) return false;
 
 	const int32 ExistingIndex = FindEnemyIndex(NetworkID);
 	if (ExistingIndex != INDEX_NONE)
@@ -104,21 +90,14 @@ bool UMassDeterministicSimulationSubsystem::RegisterEnemy(
 	NewEnemy.PositionMM = InitialPositionMM;
 	NewEnemy.TargetMM = TargetMM;
 	NewEnemy.SpeedMMPerSecond = FMath::Max(0, SpeedMMPerSecond);
-
 	SortEnemies();
 	return true;
 }
 
-bool UMassDeterministicSimulationSubsystem::SetEnemyTarget(
-	uint32 NetworkID,
-	const FIntVector& NewTargetMM)
+bool UMassDeterministicSimulationSubsystem::SetEnemyTarget(uint32 NetworkID, const FIntVector& NewTargetMM)
 {
 	const int32 Index = FindEnemyIndex(NetworkID);
-	if (Index == INDEX_NONE)
-	{
-		return false;
-	}
-
+	if (Index == INDEX_NONE) return false;
 	Enemies[Index].TargetMM = NewTargetMM;
 	return true;
 }
@@ -126,25 +105,15 @@ bool UMassDeterministicSimulationSubsystem::SetEnemyTarget(
 bool UMassDeterministicSimulationSubsystem::UnregisterEnemy(uint32 NetworkID)
 {
 	const int32 Index = FindEnemyIndex(NetworkID);
-	if (Index == INDEX_NONE)
-	{
-		return false;
-	}
-
+	if (Index == INDEX_NONE) return false;
 	Enemies.RemoveAt(Index, 1, EAllowShrinking::No);
 	return true;
 }
 
-bool UMassDeterministicSimulationSubsystem::GetEnemyPosition(
-	uint32 NetworkID,
-	FIntVector& OutPositionMM) const
+bool UMassDeterministicSimulationSubsystem::GetEnemyPosition(uint32 NetworkID, FIntVector& OutPositionMM) const
 {
 	const int32 Index = FindEnemyIndex(NetworkID);
-	if (Index == INDEX_NONE)
-	{
-		return false;
-	}
-
+	if (Index == INDEX_NONE) return false;
 	OutPositionMM = Enemies[Index].PositionMM;
 	return true;
 }
@@ -152,40 +121,24 @@ bool UMassDeterministicSimulationSubsystem::GetEnemyPosition(
 void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 {
 	SortEnemies();
-
 	for (FMassDeterministicEnemyState& Enemy : Enemies)
 	{
-		if (Enemy.SpeedMMPerSecond <= 0)
-		{
-			continue;
-		}
+		if (Enemy.SpeedMMPerSecond <= 0) continue;
 
 		const int64 DeltaX = static_cast<int64>(Enemy.TargetMM.X) - Enemy.PositionMM.X;
 		const int64 DeltaY = static_cast<int64>(Enemy.TargetMM.Y) - Enemy.PositionMM.Y;
 		const int64 DeltaZ = static_cast<int64>(Enemy.TargetMM.Z) - Enemy.PositionMM.Z;
-
 		const uint64 DistanceSquared =
 			static_cast<uint64>(DeltaX * DeltaX) +
 			static_cast<uint64>(DeltaY * DeltaY) +
 			static_cast<uint64>(DeltaZ * DeltaZ);
 
-		if (DistanceSquared == 0)
-		{
-			continue;
-		}
-
+		if (DistanceSquared == 0) continue;
 		const uint64 Distance = IntegerSquareRoot(DistanceSquared);
-		if (Distance == 0)
-		{
-			continue;
-		}
+		if (Distance == 0) continue;
 
 		const int64 StepMM = Enemy.SpeedMMPerSecond / SimulationRate;
-		if (StepMM <= 0)
-		{
-			continue;
-		}
-
+		if (StepMM <= 0) continue;
 		if (Distance <= static_cast<uint64>(StepMM))
 		{
 			Enemy.PositionMM = Enemy.TargetMM;
@@ -196,15 +149,19 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		Enemy.PositionMM.Y += static_cast<int32>((DeltaY * StepMM) / static_cast<int64>(Distance));
 		Enemy.PositionMM.Z += static_cast<int32>((DeltaZ * StepMM) / static_cast<int64>(Distance));
 	}
-
 	++SimulationTick;
+}
+
+void UMassDeterministicSimulationSubsystem::SetAuthoritativeTick(int64 NewAuthoritativeTick)
+{
+	bUseAuthoritativeClock = true;
+	AuthoritativeTick = static_cast<uint64>(FMath::Max<int64>(0, NewAuthoritativeTick));
 }
 
 uint64 UMassDeterministicSimulationSubsystem::GetStateChecksum() const
 {
 	constexpr uint64 FNVOffsetBasis = 14695981039346656037ull;
 	uint64 Hash = FNVOffsetBasis;
-
 	Hash = HashUInt32(Hash, static_cast<uint32>(SimulationTick & 0xffffffffull));
 	Hash = HashUInt32(Hash, static_cast<uint32>(SimulationTick >> 32));
 	Hash = HashUInt32(Hash, static_cast<uint32>(Enemies.Num()));
@@ -220,7 +177,6 @@ uint64 UMassDeterministicSimulationSubsystem::GetStateChecksum() const
 		Hash = HashInt32(Hash, Enemy.TargetMM.Z);
 		Hash = HashInt32(Hash, Enemy.SpeedMMPerSecond);
 	}
-
 	return Hash;
 }
 
@@ -228,12 +184,8 @@ int32 UMassDeterministicSimulationSubsystem::FindEnemyIndex(uint32 NetworkID) co
 {
 	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
 	{
-		if (Enemies[Index].NetworkID == NetworkID)
-		{
-			return Index;
-		}
+		if (Enemies[Index].NetworkID == NetworkID) return Index;
 	}
-
 	return INDEX_NONE;
 }
 
