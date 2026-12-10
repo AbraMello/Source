@@ -45,14 +45,14 @@ void UMassDeterministicEnemyProcessor::Execute(
 	bool bRegisteredAnyEntities = false;
 
 	// Collect all new entities first, then perform one sorted bulk insertion.
-	EntityQuery.ForEachEntityChunk(EntityManager, Context,
+	EntityQuery.ForEachEntityChunk(Context,
 		[Simulation, bIsAuthority, &NewEnemyStates, &bRegisteredAnyEntities]
 		(FMassExecutionContext& ChunkContext)
 		{
 			const TArrayView<FMassDeterministicEnemyFragment> EnemyFragments =
 				ChunkContext.GetMutableFragmentView<FMassDeterministicEnemyFragment>();
 			const TArrayView<FTransformFragment> TransformFragments =
-				ChunkContext.GetMutableFragmentView<FMassTransformFragment>();
+				ChunkContext.GetMutableFragmentView<FTransformFragment>();
 
 			for (int32 Index = 0; Index < ChunkContext.GetNumEntities(); ++Index)
 			{
@@ -86,13 +86,13 @@ void UMassDeterministicEnemyProcessor::Execute(
 	}
 
 	// Read the deterministic positions back into the Mass transforms.
-	EntityQuery.ForEachEntityChunk(EntityManager, Context,
+	EntityQuery.ForEachEntityChunk(Context,
 		[Simulation](FMassExecutionContext& ChunkContext)
 		{
 			const TArrayView<FMassDeterministicEnemyFragment> EnemyFragments =
 				ChunkContext.GetMutableFragmentView<FMassDeterministicEnemyFragment>();
 			const TArrayView<FMassTransformFragment> TransformFragments =
-				ChunkContext.GetMutableFragmentView<FMassTransformFragment>();
+				ChunkContext.GetMutableFragmentView<FTransformFragment>();
 
 			for (int32 Index = 0; Index < ChunkContext.GetNumEntities(); ++Index)
 			{
