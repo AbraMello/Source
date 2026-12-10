@@ -21,6 +21,13 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_ServerSimulationTick, BlueprintReadOnly, Category = "Mass|Network")
 	int64 ServerSimulationTick = 0;
 
+	/** Server checksum sampled periodically for client-side divergence detection. */
+	UPROPERTY(ReplicatedUsing = OnRep_ServerStateChecksum, BlueprintReadOnly, Category = "Mass|Network")
+	int64 ServerStateChecksum = 0;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
+	int64 ServerChecksumTick = 0;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -28,10 +35,16 @@ protected:
 	UFUNCTION()
 	void OnRep_ServerSimulationTick();
 
+	UFUNCTION()
+	void OnRep_ServerStateChecksum();
+
+	void CheckLocalStateAgainstServer();
+
 	void ApplyAuthoritativeTick();
 
 private:
 	double TickAccumulatorSeconds = 0.0;
+	double ChecksumAccumulatorSeconds = 0.0;
 	static constexpr double FixedStepSeconds = 0.05;
 
 public:
