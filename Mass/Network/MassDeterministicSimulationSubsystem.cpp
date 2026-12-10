@@ -53,7 +53,12 @@ void UMassDeterministicSimulationSubsystem::Tick(float DeltaTime)
 	if (bUseAuthoritativeClock)
 	{
 		// Never let clients free-run. They only execute ticks acknowledged by the server.
-		while (SimulationTick < AuthoritativeTick)
+		const UWorld* World = GetWorld();
+		const bool bClientHasAllCommands =
+			!World || World->GetNetMode() != NM_Client ||
+			ReceivedCommandSequence >= RequiredCommandSequence;
+
+		while (SimulationTick < AuthoritativeTick && bClientHasAllCommands)
 		{
 			SimulateOneTick();
 		}
@@ -198,6 +203,13 @@ void UMassDeterministicSimulationSubsystem::SetAuthoritativeTick(int64 NewAuthor
 {
 	bUseAuthoritativeClock = true;
 	AuthoritativeTick = static_cast<uint64>(FMath::Max<int64>(0, NewAuthoritativeTick));
+}
+
+void UMassDeterministicSimulationSubsystem::SetCommandSequenceWatermark(
+	uint32 ReceivedSequence, uint32 RequiredSequence)
+{
+	ReceivedCommandSequence = FMath::Max(ReceivedCommandSequence, ReceivedSequence);
+	RequiredCommandSequence = FMath::Max(RequiredCommandSequence, RequiredSequence);
 }
 
 void UMassDeterministicSimulationSubsystem::EnqueueTargetCommand(
