@@ -105,9 +105,9 @@ void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 			{
 				return;
 			}
-			if (LocalTick < static_cast<uint64>(FMath::Max<int64>(0, ServerChecksumTick)))
+			if (LocalTick != static_cast<uint64>(FMath::Max<int64>(0, ServerChecksumTick)))
 			{
-				// The local simulation has not caught up yet. Check again on the next tick.
+				// Compare only the exact sampled tick; never compare states from different ticks.
 				return;
 			}
 
