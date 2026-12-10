@@ -40,7 +40,7 @@ struct TStructOpsTypeTraits<FMassDeterministicTargetCommandArray>
 	enum { WithNetDeltaSerializer = true };
 };
 
-/** One bounded, independently replicated piece of the initial deterministic state. */
+/** One bounded, reliable multicast packet from the initial deterministic snapshot. */
 USTRUCT()
 struct FMassDeterministicSnapshotChunk
 {
@@ -97,9 +97,6 @@ public:
 	UPROPERTY(Replicated)
 	uint32 ServerCommandSequence = 0;
 
-	UPROPERTY(ReplicatedUsing = OnRep_InitialSnapshotChunk, BlueprintReadOnly, Category = "Mass|Network")
-	FMassDeterministicSnapshotChunk InitialSnapshotChunk;
-
 protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -110,17 +107,14 @@ protected:
 	UFUNCTION()
 	void OnRep_ServerStateChecksum();
 
-	UFUNCTION()
-	void OnRep_InitialSnapshotChunk();
-
-	UFUNCTION(Server, Reliable)
-	void ServerAckSnapshotChunk(int32 Generation, int32 ChunkIndex);
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastReceiveSnapshotChunk(const FMassDeterministicSnapshotChunk& Chunk);
 
 	void CheckLocalStateAgainstServer();
 	void ApplyAuthoritativeTick();
 	void ProcessReplicatedCommands();
-	void SendCurrentSnapshotChunk();
-	void TryFinishInitialSnapshot();
+	void SendNextSnapshotChunk();
+	void TryFinishInitialSnapshot(const FMassDeterministicSnapshotChunk& FinalChunk);
 
 public:
 	UFUNCTION(BlueprintCallable, Category = "Mass|Network")
@@ -133,9 +127,13 @@ private:
 	double TickAccumulatorSeconds = 0.0;
 	double ChecksumAccumulatorSeconds = 0.0;
 	double SnapshotDiagnosticAccumulatorSeconds = 0.0;
+	double SnapshotSendAccumulatorSeconds = 0.0;
 	int64 LastComparedChecksumTick = -1;
 	int32 LastAppliedSnapshotGeneration = 0;
 	int32 ExpectedClientChunkIndex = 0;
+	int32 ServerSnapshotGeneration = 0;
+	int32 NextServerChunkIndex = 0;
+	double SnapshotStartDelaySeconds = 0.0;
 	uint32 NextCommandSequence = 0;
 	uint32 LastReceivedCommandSequence = 0;
 	TArray<FMassDeterministicEnemyState> ServerSnapshotStates;
@@ -143,8 +141,10 @@ private:
 	int64 PendingSnapshotTick = 0;
 	int64 PendingSnapshotChecksum = 0;
 	uint32 PendingSnapshotCommandSequence = 0;
-	int32 ServerAcknowledgedChunkIndex = INDEX_NONE;
+	int32 PendingSnapshotEnemyCount = 0;
+	int32 PendingSnapshotChunkCount = 0;
 	static constexpr int32 SnapshotChunkSize = 128;
+	static constexpr double SnapshotChunkIntervalSeconds = 0.10;
 	static constexpr double FixedStepSeconds = 0.05;
 
 public:
