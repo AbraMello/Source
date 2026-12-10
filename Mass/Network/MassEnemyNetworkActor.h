@@ -20,7 +20,7 @@ public:
 
 	/** Changes whenever a new server session creates this network actor. */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
-	uint32 ServerSessionId = 0;
+	int32 ServerSessionId = 0;
 
 protected:
 	virtual void BeginPlay() override;
