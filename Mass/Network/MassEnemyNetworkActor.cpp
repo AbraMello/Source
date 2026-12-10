@@ -41,12 +41,19 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	if (!HasAuthority() || DeltaSeconds <= 0.0f)
+	if (!HasAuthority())
+	{
+		CheckLocalStateAgainstServer();
+		return;
+	}
+
+	if (DeltaSeconds <= 0.0f)
 	{
 		return;
 	}
 
 	TickAccumulatorSeconds += static_cast<double>(DeltaSeconds);
+	ChecksumAccumulatorSeconds += static_cast<double>(DeltaSeconds);
 	while (TickAccumulatorSeconds >= FixedStepSeconds)
 	{
 		++ServerSimulationTick;
@@ -94,12 +101,17 @@ void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 		{
 			const uint64 LocalTick = Simulation->GetSimulationTick();
+			if (ServerChecksumTick <= LastComparedChecksumTick)
+			{
+				return;
+			}
 			if (LocalTick < static_cast<uint64>(FMath::Max<int64>(0, ServerChecksumTick)))
 			{
 				// The local simulation has not caught up yet. Check again on the next tick.
 				return;
 			}
 
+			LastComparedChecksumTick = ServerChecksumTick;
 			const int64 LocalChecksum = static_cast<int64>(Simulation->GetStateChecksum());
 			if (LocalChecksum != ServerStateChecksum)
 			{
