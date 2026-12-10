@@ -31,6 +31,7 @@ void AMassEnemyNetworkActor::BeginPlay()
 		{
 			ServerSessionId = 1;
 		}
+
 		PublishInitialSnapshot();
 		ForceNetUpdate();
 	}
@@ -65,6 +66,7 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 
 	TickAccumulatorSeconds += static_cast<double>(DeltaSeconds);
 	ChecksumAccumulatorSeconds += static_cast<double>(DeltaSeconds);
+
 	while (TickAccumulatorSeconds >= FixedStepSeconds)
 	{
 		++ServerSimulationTick;
@@ -75,7 +77,6 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 	if (ChecksumAccumulatorSeconds >= 1.0)
 	{
 		ChecksumAccumulatorSeconds -= 1.0;
-		PublishInitialSnapshot();
 
 		if (UWorld* World = GetWorld())
 		{
@@ -86,13 +87,14 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 				ServerChecksumTick = static_cast<int64>(Simulation->GetSimulationTick());
 			}
 		}
+
 		ForceNetUpdate();
 	}
 }
 
 void AMassEnemyNetworkActor::PublishInitialSnapshot()
 {
-	if (!HasAuthority())
+	if (!HasAuthority() || InitialSnapshotGeneration > 0)
 	{
 		return;
 	}
@@ -102,8 +104,14 @@ void AMassEnemyNetworkActor::PublishInitialSnapshot()
 		if (UMassDeterministicSimulationSubsystem* Simulation =
 			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 		{
-			Simulation->CopyState(InitialSnapshot);
+			TArray<FMassDeterministicEnemyState> States;
+			Simulation->CopyState(States);
+
+			InitialSnapshot.SetStates(States);
 			InitialSnapshotTick = static_cast<int64>(Simulation->GetSimulationTick());
+			InitialSnapshotEnemyCount = States.Num();
+			InitialSnapshotChecksum = static_cast<int64>(Simulation->GetStateChecksum());
+
 			++InitialSnapshotGeneration;
 			if (InitialSnapshotGeneration <= 0)
 			{
@@ -113,14 +121,14 @@ void AMassEnemyNetworkActor::PublishInitialSnapshot()
 	}
 }
 
-void AMassEnemyNetworkActor::OnRep_InitialSnapshot()
-{
-	TryApplyInitialSnapshot();
-}
-
 void AMassEnemyNetworkActor::TryApplyInitialSnapshot()
 {
 	if (HasAuthority() || InitialSnapshotGeneration <= LastAppliedSnapshotGeneration)
+	{
+		return;
+	}
+
+	if (InitialSnapshot.Items.Num() != InitialSnapshotEnemyCount)
 	{
 		return;
 	}
@@ -130,19 +138,36 @@ void AMassEnemyNetworkActor::TryApplyInitialSnapshot()
 		if (UMassDeterministicSimulationSubsystem* Simulation =
 			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 		{
-			if (Simulation->ApplyInitialSnapshot(InitialSnapshot,
-				static_cast<uint64>(FMath::Max<int64>(0, InitialSnapshotTick))))
-			{
-				LastAppliedSnapshotGeneration = InitialSnapshotGeneration;
-				ApplyAuthoritativeTick();
-				UE_LOG(LogTemp, Log,
-					TEXT("MASS LOCKSTEP INITIAL SNAPSHOT APPLIED: Generation=%d Enemies=%d Tick=%lld"),
-					InitialSnapshotGeneration, InitialSnapshot.Num(), InitialSnapshotTick);
-			}
-			else
+			TArray<FMassDeterministicEnemyState> States;
+			InitialSnapshot.CopyStates(States);
+
+			if (!Simulation->ApplyInitialSnapshot(
+				States, static_cast<uint64>(FMath::Max<int64>(0, InitialSnapshotTick))))
 			{
 				UE_LOG(LogTemp, Error, TEXT("MASS LOCKSTEP INITIAL SNAPSHOT REJECTED"));
+				return;
 			}
+
+			const int64 LocalSnapshotChecksum =
+				static_cast<int64>(Simulation->GetStateChecksum());
+
+			if (LocalSnapshotChecksum != InitialSnapshotChecksum)
+			{
+				UE_LOG(LogTemp, Error,
+					TEXT("MASS LOCKSTEP SNAPSHOT CHECKSUM MISMATCH: Generation=%d Local=%lld Server=%lld"),
+					InitialSnapshotGeneration, LocalSnapshotChecksum, InitialSnapshotChecksum);
+
+				// Do not release the simulation clock with a corrupted/incomplete snapshot.
+				Simulation->WaitForInitialSnapshot();
+				return;
+			}
+
+			LastAppliedSnapshotGeneration = InitialSnapshotGeneration;
+			ApplyAuthoritativeTick();
+
+			UE_LOG(LogTemp, Log,
+				TEXT("MASS LOCKSTEP INITIAL SNAPSHOT APPLIED: Generation=%d Enemies=%d Tick=%lld Checksum=%lld"),
+				InitialSnapshotGeneration, States.Num(), InitialSnapshotTick, InitialSnapshotChecksum);
 		}
 	}
 }
@@ -224,4 +249,6 @@ void AMassEnemyNetworkActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshot);
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotTick);
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotGeneration);
+	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotEnemyCount);
+	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotChecksum);
 }
