@@ -31,10 +31,20 @@ void AMassEnemyNetworkActor::BeginPlay()
 		{
 			ServerSessionId = 1;
 		}
+		PublishInitialSnapshot();
 		ForceNetUpdate();
+	}
+	else if (UWorld* World = GetWorld())
+	{
+		if (UMassDeterministicSimulationSubsystem* Simulation =
+			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
+		{
+			Simulation->WaitForInitialSnapshot();
+		}
 	}
 
 	ApplyAuthoritativeTick();
+	TryApplyInitialSnapshot();
 }
 
 void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
@@ -43,6 +53,7 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 
 	if (!HasAuthority())
 	{
+		TryApplyInitialSnapshot();
 		CheckLocalStateAgainstServer();
 		return;
 	}
@@ -61,10 +72,11 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 		ApplyAuthoritativeTick();
 	}
 
-	// Publish a checksum once per second rather than sending it every simulation tick.
 	if (ChecksumAccumulatorSeconds >= 1.0)
 	{
 		ChecksumAccumulatorSeconds -= 1.0;
+		PublishInitialSnapshot();
+
 		if (UWorld* World = GetWorld())
 		{
 			if (UMassDeterministicSimulationSubsystem* Simulation =
@@ -75,6 +87,63 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 			}
 		}
 		ForceNetUpdate();
+	}
+}
+
+void AMassEnemyNetworkActor::PublishInitialSnapshot()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UMassDeterministicSimulationSubsystem* Simulation =
+			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
+		{
+			Simulation->CopyState(InitialSnapshot);
+			InitialSnapshotTick = static_cast<int64>(Simulation->GetSimulationTick());
+			++InitialSnapshotGeneration;
+			if (InitialSnapshotGeneration <= 0)
+			{
+				InitialSnapshotGeneration = 1;
+			}
+		}
+	}
+}
+
+void AMassEnemyNetworkActor::OnRep_InitialSnapshot()
+{
+	TryApplyInitialSnapshot();
+}
+
+void AMassEnemyNetworkActor::TryApplyInitialSnapshot()
+{
+	if (HasAuthority() || InitialSnapshotGeneration <= LastAppliedSnapshotGeneration)
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		if (UMassDeterministicSimulationSubsystem* Simulation =
+			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
+		{
+			if (Simulation->ApplyInitialSnapshot(InitialSnapshot,
+				static_cast<uint64>(FMath::Max<int64>(0, InitialSnapshotTick))))
+			{
+				LastAppliedSnapshotGeneration = InitialSnapshotGeneration;
+				ApplyAuthoritativeTick();
+				UE_LOG(LogTemp, Log,
+					TEXT("MASS LOCKSTEP INITIAL SNAPSHOT APPLIED: Generation=%d Enemies=%d Tick=%lld"),
+					InitialSnapshotGeneration, InitialSnapshot.Num(), InitialSnapshotTick);
+			}
+			else
+			{
+				UE_LOG(LogTemp, Error, TEXT("MASS LOCKSTEP INITIAL SNAPSHOT REJECTED"));
+			}
+		}
 	}
 }
 
@@ -107,7 +176,6 @@ void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 			}
 			if (LocalTick != static_cast<uint64>(FMath::Max<int64>(0, ServerChecksumTick)))
 			{
-				// Compare only the exact sampled tick; never compare states from different ticks.
 				return;
 			}
 
@@ -153,4 +221,7 @@ void AMassEnemyNetworkActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerSimulationTick);
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerStateChecksum);
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerChecksumTick);
+	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshot);
+	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotTick);
+	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotGeneration);
 }
