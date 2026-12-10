@@ -14,8 +14,8 @@ namespace
 	// entity. Positions are centimeters, matching Unreal's world units.
 	constexpr int32 GridWidth = 100;
 	constexpr double GridSpacingCentimeters = 250.0;
-	constexpr double GridOriginXCentimeters = -12500.0;
-	constexpr double GridOriginYCentimeters = -12500.0;
+	constexpr double GridOriginXCentimeters = 0.0;
+	constexpr double GridOriginYCentimeters = 0.0;
 	constexpr double SpawnHeightCentimeters = 0.0;
 }
 
