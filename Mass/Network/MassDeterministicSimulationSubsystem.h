@@ -65,7 +65,7 @@ public:
 	bool SetEnemyTarget(uint32 NetworkID, const FIntVector& NewTargetMM);
 	bool UnregisterEnemy(uint32 NetworkID);
 	bool GetEnemyPosition(uint32 NetworkID, FIntVector& OutPositionMM) const;
-	bool FindNetworkIDForSpawnKey(const FIntVector& SpawnPositionMM, const FIntVector& TargetMM, int32 SpeedMMPerSecond, const TSet<uint32>& ClaimedIDs, uint32& OutNetworkID) const;
+	bool FindNetworkIDForSpawnKey(const FIntVector& SpawnPositionMM, const TSet<uint32>& ClaimedIDs, uint32& OutNetworkID) const;
 
 	void SimulateOneTick();
 	void SetAuthoritativeTick(int64 NewAuthoritativeTick);
