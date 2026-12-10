@@ -56,6 +56,7 @@ public:
 	virtual TStatId GetStatId() const override;
 	virtual bool IsTickable() const override;
 
+	uint32 AllocateNetworkID();
 	bool RegisterEnemy(uint32 NetworkID, const FIntVector& InitialPositionMM, const FIntVector& TargetMM, int32 SpeedMMPerSecond);
 	void RegisterEnemies(const TArray<FMassDeterministicEnemyState>& NewEnemies);
 	bool SetEnemyTarget(uint32 NetworkID, const FIntVector& NewTargetMM);
@@ -88,6 +89,7 @@ private:
 	uint64 AuthoritativeTick = 0;
 	uint32 ReceivedCommandSequence = 0;
 	uint32 RequiredCommandSequence = 0;
+	uint32 NextNetworkID = 1;
 	bool bUseAuthoritativeClock = false;
 	bool bWaitingForInitialSnapshot = false;
 };
