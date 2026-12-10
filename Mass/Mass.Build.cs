@@ -8,7 +8,7 @@ public class Mass : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "NetCore", "MassEntity", "MassCommon", "MassCore" });
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "NetCore", "MassEntity", "MassCommon", "MassCore", "MassSpawner" });
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
 
