@@ -145,6 +145,23 @@ bool UMassDeterministicSimulationSubsystem::GetEnemyPosition(uint32 NetworkID, F
 
 void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 {
+	const uint64 NextTick = SimulationTick + 1;
+	for (int32 CommandIndex = PendingCommands.Num() - 1; CommandIndex >= 0; --CommandIndex)
+	{
+		const FMassDeterministicTargetCommand& Command = PendingCommands[CommandIndex];
+		if (Command.ExecuteTick > static_cast<int64>(NextTick))
+		{
+			continue;
+		}
+
+		const int32 EnemyIndex = FindEnemyIndex(Command.NetworkID);
+		if (EnemyIndex != INDEX_NONE)
+		{
+			Enemies[EnemyIndex].TargetMM = Command.TargetMM;
+		}
+		PendingCommands.RemoveAt(CommandIndex, 1, EAllowShrinking::No);
+	}
+
 	SortEnemies();
 	for (FMassDeterministicEnemyState& Enemy : Enemies)
 	{
@@ -183,6 +200,33 @@ void UMassDeterministicSimulationSubsystem::SetAuthoritativeTick(int64 NewAuthor
 	AuthoritativeTick = static_cast<uint64>(FMath::Max<int64>(0, NewAuthoritativeTick));
 }
 
+void UMassDeterministicSimulationSubsystem::EnqueueTargetCommand(
+	const FMassDeterministicTargetCommand& Command)
+{
+	if (Command.NetworkID == 0 || Command.Sequence == 0)
+	{
+		return;
+	}
+
+	for (const FMassDeterministicTargetCommand& Existing : PendingCommands)
+	{
+		if (Existing.Sequence == Command.Sequence)
+		{
+			return;
+		}
+	}
+
+	PendingCommands.Add(Command);
+	PendingCommands.Sort([](const FMassDeterministicTargetCommand& A, const FMassDeterministicTargetCommand& B)
+	{
+		if (A.ExecuteTick != B.ExecuteTick)
+		{
+			return A.ExecuteTick < B.ExecuteTick;
+		}
+		return A.Sequence < B.Sequence;
+	});
+}
+
 void UMassDeterministicSimulationSubsystem::WaitForInitialSnapshot()
 {
 	bWaitingForInitialSnapshot = true;
@@ -217,6 +261,7 @@ bool UMassDeterministicSimulationSubsystem::ApplyInitialSnapshot(
 	}
 
 	Enemies = MoveTemp(ValidatedSnapshot);
+	PendingCommands.Reset();
 	SimulationTick = SnapshotTick;
 	AuthoritativeTick = SnapshotTick;
 	AccumulatedTimeSeconds = 0.0;
