@@ -125,6 +125,12 @@ public:
 	UPROPERTY(Replicated)
 	FMassDeterministicTargetCommandArray TargetCommands;
 
+	UPROPERTY(Replicated)
+	int32 ServerCommandSequence = 0;
+
+	UPROPERTY(Replicated)
+	int32 InitialSnapshotCommandSequence = 0;
+
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
 	int64 InitialSnapshotTick = 0;
 
@@ -166,6 +172,7 @@ private:
 	int64 LastComparedChecksumTick = -1;
 	int32 LastAppliedSnapshotGeneration = 0;
 	uint32 NextCommandSequence = 0;
+	uint32 LastReceivedCommandSequence = 0;
 	static constexpr double FixedStepSeconds = 0.05;
 
 public:
