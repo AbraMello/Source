@@ -148,10 +148,10 @@ void AMassEnemyNetworkActor::ProcessReplicatedCommands()
 			{
 				SortedCommands.Add(&Item.Command);
 			}
-			SortedCommands.Sort([](const FMassDeterministicTargetCommand* A,
-				const FMassDeterministicTargetCommand* B)
+			SortedCommands.Sort([](const FMassDeterministicTargetCommand& A,
+				const FMassDeterministicTargetCommand& B)
 			{
-				return A && B ? A->Sequence < B->Sequence : A != nullptr;
+				return A.Sequence < B.Sequence;
 			});
 
 			for (const FMassDeterministicTargetCommand* Command : SortedCommands)
