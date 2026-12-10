@@ -2,6 +2,8 @@
 
 #include "MassDeterministicEnemyTrait.h"
 
+#include "MassEntityTemplateRegistry.h"
+
 #include "MassDeterministicEnemyFragment.h"
 
 void UMassDeterministicEnemyTrait::BuildTemplate(
