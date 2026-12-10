@@ -56,6 +56,7 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 	{
 		TryApplyInitialSnapshot();
 		ProcessReplicatedCommands();
+		ApplyAuthoritativeTick();
 		CheckLocalStateAgainstServer();
 		return;
 	}
@@ -109,6 +110,7 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 	FMassDeterministicTargetCommand Command;
 	Command.ExecuteTick = ServerSimulationTick + 1;
 	Command.Sequence = NextCommandSequence;
+	ServerCommandSequence = static_cast<int32>(NextCommandSequence);
 	Command.NetworkID = static_cast<uint32>(NetworkID);
 	Command.TargetMM = NewTargetMM;
 
@@ -140,9 +142,31 @@ void AMassEnemyNetworkActor::ProcessReplicatedCommands()
 		if (UMassDeterministicSimulationSubsystem* Simulation =
 			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 		{
+			TArray<const FMassDeterministicTargetCommand*> SortedCommands;
+			SortedCommands.Reserve(TargetCommands.Items.Num());
 			for (const FMassDeterministicTargetCommandItem& Item : TargetCommands.Items)
 			{
-				Simulation->EnqueueTargetCommand(Item.Command);
+				SortedCommands.Add(&Item.Command);
+			}
+			SortedCommands.Sort([](const FMassDeterministicTargetCommand& A,
+				const FMassDeterministicTargetCommand& B)
+			{
+				return A.Sequence < B.Sequence;
+			});
+
+			for (const FMassDeterministicTargetCommand* Command : SortedCommands)
+			{
+				if (!Command || Command->Sequence <= LastReceivedCommandSequence)
+				{
+					continue;
+				}
+				if (Command->Sequence != LastReceivedCommandSequence + 1)
+				{
+					break;
+				}
+
+				Simulation->EnqueueTargetCommand(*Command);
+				LastReceivedCommandSequence = Command->Sequence;
 			}
 		}
 	}
@@ -174,6 +198,7 @@ void AMassEnemyNetworkActor::PublishInitialSnapshot()
 
 			InitialSnapshot.SetStates(States);
 			InitialSnapshotTick = static_cast<int64>(Simulation->GetSimulationTick());
+			InitialSnapshotCommandSequence = ServerCommandSequence;
 			InitialSnapshotEnemyCount = States.Num();
 			InitialSnapshotChecksum = static_cast<int64>(Simulation->GetStateChecksum());
 
@@ -229,6 +254,8 @@ void AMassEnemyNetworkActor::TryApplyInitialSnapshot()
 			}
 
 			LastAppliedSnapshotGeneration = InitialSnapshotGeneration;
+			LastReceivedCommandSequence = FMath::Max(
+				LastReceivedCommandSequence, static_cast<uint32>(InitialSnapshotCommandSequence));
 			ApplyAuthoritativeTick();
 
 			UE_LOG(LogTemp, Log,
@@ -299,6 +326,11 @@ void AMassEnemyNetworkActor::ApplyAuthoritativeTick()
 		if (UMassDeterministicSimulationSubsystem* Simulation =
 			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 		{
+			if (!HasAuthority())
+			{
+				Simulation->SetCommandSequenceWatermark(
+					LastReceivedCommandSequence, static_cast<uint32>(FMath::Max(0, ServerCommandSequence)));
+			}
 			Simulation->SetAuthoritativeTick(ServerSimulationTick);
 		}
 	}
@@ -314,6 +346,8 @@ void AMassEnemyNetworkActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerChecksumTick);
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshot);
 	DOREPLIFETIME(AMassEnemyNetworkActor, TargetCommands);
+	DOREPLIFETIME(AMassEnemyNetworkActor, ServerCommandSequence);
+	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotCommandSequence);
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotTick);
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotGeneration);
 	DOREPLIFETIME(AMassEnemyNetworkActor, InitialSnapshotEnemyCount);
