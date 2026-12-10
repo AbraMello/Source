@@ -2,7 +2,7 @@
 
 #include "MassDeterministicEnemyProcessor.h"
 
-#include "MassCommonFragments.h"
+#include "Mass/EntityFragments.h"
 #include "MassDeterministicEnemyFragment.h"
 #include "MassDeterministicSimulationSubsystem.h"
 #include "MassEnemyNetworkSubsystem.h"
@@ -20,7 +20,7 @@ UMassDeterministicEnemyProcessor::UMassDeterministicEnemyProcessor()
 void UMassDeterministicEnemyProcessor::ConfigureQueries(const TSharedRef<FMassEntityManager>& EntityManager)
 {
 	EntityQuery.AddRequirement<FMassDeterministicEnemyFragment>(EMassFragmentAccess::ReadWrite);
-	EntityQuery.AddRequirement<FMassTransformFragment>(EMassFragmentAccess::ReadWrite);
+	EntityQuery.AddRequirement<FTransformFragment>(EMassFragmentAccess::ReadWrite);
 }
 
 void UMassDeterministicEnemyProcessor::Execute(
