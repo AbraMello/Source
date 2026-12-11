@@ -102,6 +102,10 @@ private:
 
 	TArray<FMassDeterministicEnemyState> Enemies;
 	TArray<FMassDeterministicTargetCommand> PendingCommands;
+	FIntVector PrimaryPlayerPositionMM = FIntVector::ZeroValue;
+	FIntVector SecondaryPlayerPositionMM = FIntVector::ZeroValue;
+	bool bHasPrimaryPlayerPosition = false;
+	bool bHasSecondaryPlayerPosition = false;
 	TMap<uint64, uint64> RecentChecksums;
 	TArray<uint64> RecentChecksumTicks;
 	double AccumulatedTimeSeconds = 0.0;
