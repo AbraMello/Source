@@ -317,11 +317,12 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 
 		const FIntVector Position = CurrentPositions[Index];
 
-		// Player avoidance is continuous and considers both players. The
-		// closest player provides a stable escape direction if the two
-		// repulsion vectors happen to cancel each other out.
+		// Chase the nearest player outside 5m. Inside 5m, steer away.
+		// The hard exclusion boundary below also protects against overshoot.
 		int64 AvoidanceX = 0;
 		int64 AvoidanceY = 0;
+		int64 SeekX = 0;
+		int64 SeekY = 0;
 		int64 ClosestPlayerDeltaX = 0;
 		int64 ClosestPlayerDeltaY = 0;
 		int64 ClosestPlayerDistanceSquared = MAX_int64;
@@ -330,12 +331,6 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			const int64 DeltaX = static_cast<int64>(Position.X) - PrimaryPlayerPositionMM.X;
 			const int64 DeltaY = static_cast<int64>(Position.Y) - PrimaryPlayerPositionMM.Y;
 			const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
-			const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
-			if (DistanceSquared < PlayerExclusionRadiusSquared && Distance > 0)
-			{
-				AvoidanceX += (DeltaX * 1000) / static_cast<int64>(Distance);
-				AvoidanceY += (DeltaY * 1000) / static_cast<int64>(Distance);
-			}
 			if (DistanceSquared < ClosestPlayerDistanceSquared)
 			{
 				ClosestPlayerDistanceSquared = DistanceSquared;
@@ -348,12 +343,6 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			const int64 DeltaX = static_cast<int64>(Position.X) - SecondaryPlayerPositionMM.X;
 			const int64 DeltaY = static_cast<int64>(Position.Y) - SecondaryPlayerPositionMM.Y;
 			const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
-			const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
-			if (DistanceSquared < PlayerExclusionRadiusSquared && Distance > 0)
-			{
-				AvoidanceX += (DeltaX * 1000) / static_cast<int64>(Distance);
-				AvoidanceY += (DeltaY * 1000) / static_cast<int64>(Distance);
-			}
 			if (DistanceSquared < ClosestPlayerDistanceSquared)
 			{
 				ClosestPlayerDistanceSquared = DistanceSquared;
@@ -361,15 +350,23 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 				ClosestPlayerDeltaY = DeltaY;
 			}
 		}
-		if (AvoidanceX == 0 && AvoidanceY == 0 &&
-			ClosestPlayerDistanceSquared < PlayerExclusionRadiusSquared)
+		if (ClosestPlayerDistanceSquared != MAX_int64)
 		{
-			const uint64 ClosestDistance = IntegerSquareRoot(
-				static_cast<uint64>(ClosestPlayerDistanceSquared));
-			if (ClosestDistance > 0)
+			const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(ClosestPlayerDistanceSquared));
+			if (Distance > 0)
 			{
-				AvoidanceX = (ClosestPlayerDeltaX * 1000) / static_cast<int64>(ClosestDistance);
-				AvoidanceY = (ClosestPlayerDeltaY * 1000) / static_cast<int64>(ClosestDistance);
+				const int64 DirectionX = (ClosestPlayerDeltaX * 1000) / static_cast<int64>(Distance);
+				const int64 DirectionY = (ClosestPlayerDeltaY * 1000) / static_cast<int64>(Distance);
+				if (ClosestPlayerDistanceSquared < PlayerExclusionRadiusSquared)
+				{
+					AvoidanceX = DirectionX;
+					AvoidanceY = DirectionY;
+				}
+				else
+				{
+					SeekX = -DirectionX;
+					SeekY = -DirectionY;
+				}
 			}
 			else
 			{
@@ -467,8 +464,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		// cohesion keep the horde moving as a coordinated crowd.
 		// Keep agents spread over a wider area. Separation is stronger than
 		// cohesion so the horde does not collapse into a tight clump.
-		int64 SteeringX = AvoidanceX * 3 + SeparationX * 8 + AlignmentX + CohesionX / 3;
-		int64 SteeringY = AvoidanceY * 3 + SeparationY * 8 + AlignmentY + CohesionY / 3;
+		int64 SteeringX = SeekX * 3 + AvoidanceX * 6 + SeparationX * 8 + AlignmentX + CohesionX / 3;
+		int64 SteeringY = SeekY * 3 + AvoidanceY * 6 + SeparationY * 8 + AlignmentY + CohesionY / 3;
 		const uint64 SteeringLength = IntegerSquareRoot(
 			static_cast<uint64>(SteeringX * SteeringX + SteeringY * SteeringY));
 		if (SteeringLength == 0)
