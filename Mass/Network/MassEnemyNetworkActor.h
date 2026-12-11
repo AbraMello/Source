@@ -120,6 +120,7 @@ protected:
 	void CheckLocalStateAgainstServer();
 	void ApplyAuthoritativeTick();
 	void ProcessReplicatedCommands();
+	void UpdateHordeTarget(float DeltaSeconds);
 	void SendNextSnapshotChunk();
 	void TryFinishInitialSnapshot(const FMassDeterministicSnapshotChunk& FinalChunk);
 
@@ -141,6 +142,8 @@ private:
 	double ChecksumAccumulatorSeconds = 0.0;
 	double SnapshotDiagnosticAccumulatorSeconds = 0.0;
 	double SnapshotSendAccumulatorSeconds = 0.0;
+	double HordeTargetAccumulatorSeconds = 0.0;
+	FIntVector LastQueuedHordeTargetMM = FIntVector(MAX_int32, MAX_int32, MAX_int32);
 	int64 LastComparedChecksumTick = -1;
 	int32 LastAppliedSnapshotGeneration = 0;
 	int32 ExpectedClientChunkIndex = 0;
