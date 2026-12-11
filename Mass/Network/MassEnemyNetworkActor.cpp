@@ -302,8 +302,9 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 	}
 
 	FMassDeterministicTargetCommand Command;
-	// Leave a one-second lead so every client can receive the reliable command before execution.
-	Command.ExecuteTick = static_cast<int64>(CurrentSimulationTick + 20);
+	// Keep a short four-tick lead. Clients already wait for the command sequence,
+	// so a one-second delay only makes player tracking visibly lag behind.
+	Command.ExecuteTick = static_cast<int64>(CurrentSimulationTick + 4);
 	Command.Sequence = NextCommandSequence;
 	ServerCommandSequence = NextCommandSequence;
 	Command.NetworkID = static_cast<uint32>(NetworkID);
@@ -331,11 +332,11 @@ void AMassEnemyNetworkActor::UpdateHordeTarget(float DeltaSeconds)
 	}
 
 	HordeTargetAccumulatorSeconds += static_cast<double>(DeltaSeconds);
-	if (HordeTargetAccumulatorSeconds < 0.25)
+	if (HordeTargetAccumulatorSeconds < 0.10)
 	{
 		return;
 	}
-	HordeTargetAccumulatorSeconds = 0.0;
+	HordeTargetAccumulatorSeconds -= 0.10;
 
 	UWorld* World = GetWorld();
 	if (!World)
@@ -389,9 +390,9 @@ void AMassEnemyNetworkActor::UpdateHordeTarget(float DeltaSeconds)
 		const int64 SecondaryDeltaY =
 			static_cast<int64>(SecondaryTargetMM.Y) - LastQueuedSecondaryHordeTargetMM.Y;
 		const bool bPrimaryMoved =
-			PrimaryDeltaX * PrimaryDeltaX + PrimaryDeltaY * PrimaryDeltaY >= 250 * 250;
+			PrimaryDeltaX * PrimaryDeltaX + PrimaryDeltaY * PrimaryDeltaY >= 100 * 100;
 		const bool bSecondaryMoved =
-			SecondaryDeltaX * SecondaryDeltaX + SecondaryDeltaY * SecondaryDeltaY >= 250 * 250;
+			SecondaryDeltaX * SecondaryDeltaX + SecondaryDeltaY * SecondaryDeltaY >= 100 * 100;
 		if (!bPrimaryMoved && !bSecondaryMoved &&
 			bUseSecondaryTarget == bLastQueuedHordeTargetUsedSecondary)
 		{
