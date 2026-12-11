@@ -357,15 +357,21 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			{
 				const int64 DirectionX = (ClosestPlayerDeltaX * 1000) / static_cast<int64>(Distance);
 				const int64 DirectionY = (ClosestPlayerDeltaY * 1000) / static_cast<int64>(Distance);
-				if (ClosestPlayerDistanceSquared < PlayerExclusionRadiusSquared)
+				// Blend chase and avoidance smoothly across a 2m band around 5m.
+				// This prevents the desired direction flipping abruptly at the boundary.
+				const int64 DistanceFromBoundary = FMath::Abs(
+					static_cast<int64>(Distance) - HordePlayerExclusionRadiusMM);
+				const int64 PlayerSteeringStrength = FMath::Clamp<int64>(
+					DistanceFromBoundary / 2, 0, 1000);
+				if (Distance >= HordePlayerExclusionRadiusMM)
 				{
-					AvoidanceX = DirectionX;
-					AvoidanceY = DirectionY;
+					SeekX = (-DirectionX * PlayerSteeringStrength) / 1000;
+					SeekY = (-DirectionY * PlayerSteeringStrength) / 1000;
 				}
 				else
 				{
-					SeekX = -DirectionX;
-					SeekY = -DirectionY;
+					AvoidanceX = (DirectionX * PlayerSteeringStrength) / 1000;
+					AvoidanceY = (DirectionY * PlayerSteeringStrength) / 1000;
 				}
 			}
 			else
@@ -479,22 +485,13 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		const int64 DesiredVelocityY =
 			(SteeringY * Enemy.SpeedMMPerSecond) / static_cast<int64>(SteeringLength);
 
-		// Fixed 3:1 velocity blend prevents abrupt direction changes and is
-		// deterministic because it is evaluated only on the fixed simulation tick.
-		const int64 NewVelocityX =
-			(static_cast<int64>(Enemy.VelocityMMPerSecond.X) * 3 + DesiredVelocityX) / 4;
-		const int64 NewVelocityY =
-			(static_cast<int64>(Enemy.VelocityMMPerSecond.Y) * 3 + DesiredVelocityY) / 4;
-		const uint64 NewSpeed = IntegerSquareRoot(
-			static_cast<uint64>(NewVelocityX * NewVelocityX + NewVelocityY * NewVelocityY));
-		if (NewSpeed == 0)
-		{
-			Enemy.VelocityMMPerSecond = FIntVector::ZeroValue;
-			continue;
-		}
-
-		const int64 VelocityX = (NewVelocityX * Enemy.SpeedMMPerSecond) / static_cast<int64>(NewSpeed);
-		const int64 VelocityY = (NewVelocityY * Enemy.SpeedMMPerSecond) / static_cast<int64>(NewSpeed);
+		// Smooth acceleration and turning over several fixed ticks. Keep the
+		// blended speed instead of normalizing it back to full speed every tick;
+		// this lets agents slow down naturally as they reach the 5m boundary.
+		const int64 VelocityX =
+			(static_cast<int64>(Enemy.VelocityMMPerSecond.X) * 5 + DesiredVelocityX) / 6;
+		const int64 VelocityY =
+			(static_cast<int64>(Enemy.VelocityMMPerSecond.Y) * 5 + DesiredVelocityY) / 6;
 		Enemy.VelocityMMPerSecond = FIntVector(
 			static_cast<int32>(VelocityX), static_cast<int32>(VelocityY), 0);
 
