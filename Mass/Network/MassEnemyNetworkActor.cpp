@@ -80,12 +80,17 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 					if (UMassDeterministicSimulationSubsystem* Simulation =
 						World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 					{
+						uint64 ChecksumAtServerTick = 0;
+						const bool bHasHistoricalChecksum = ServerChecksumTick >= 0 &&
+							Simulation->GetStateChecksumAtTick(
+								static_cast<uint64>(ServerChecksumTick), ChecksumAtServerTick);
 						UE_LOG(LogTemp, Display,
-							TEXT("MASS LOCKSTEP CLIENT SYNC: LocalTick=%llu ServerTick=%lld ChecksumTick=%lld LocalChecksum=%lld ServerChecksum=%lld ReceivedCommands=%u RequiredCommands=%u"),
+							TEXT("MASS LOCKSTEP CLIENT SYNC: LocalTick=%llu ServerTick=%lld ChecksumTick=%lld HistoricalChecksumAvailable=%d LocalChecksumAtServerTick=%llu ServerChecksum=%lld ReceivedCommands=%u RequiredCommands=%u"),
 							static_cast<unsigned long long>(Simulation->GetSimulationTick()),
 							ServerSimulationTick,
 							ServerChecksumTick,
-							static_cast<int64>(Simulation->GetStateChecksum()),
+							bHasHistoricalChecksum ? 1 : 0,
+							static_cast<unsigned long long>(ChecksumAtServerTick),
 							ServerStateChecksum,
 							LastReceivedCommandSequence,
 							ServerCommandSequence);
@@ -467,18 +472,20 @@ void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 		if (UMassDeterministicSimulationSubsystem* Simulation =
 			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 		{
-			const uint64 LocalTick = Simulation->GetSimulationTick();
 			if (ServerChecksumTick <= 0 || ServerChecksumTick <= LastComparedChecksumTick)
 			{
 				return;
 			}
-			if (LocalTick != static_cast<uint64>(FMath::Max<int64>(0, ServerChecksumTick)))
+
+			uint64 HistoricalChecksum = 0;
+			if (!Simulation->GetStateChecksumAtTick(
+				static_cast<uint64>(ServerChecksumTick), HistoricalChecksum))
 			{
 				return;
 			}
 
 			LastComparedChecksumTick = ServerChecksumTick;
-			const int64 LocalChecksum = static_cast<int64>(Simulation->GetStateChecksum());
+			const int64 LocalChecksum = static_cast<int64>(HistoricalChecksum);
 			if (LocalChecksum != ServerStateChecksum)
 			{
 				UE_LOG(LogTemp, Error,
