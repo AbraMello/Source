@@ -6,9 +6,9 @@
 
 namespace
 {
-	constexpr int32 HordeSeparationRadiusMM = 750;
+	constexpr int32 HordeSeparationRadiusMM = 1000;
 	constexpr int32 HordeSpatialCellSizeMM = 1000;
-	constexpr int32 HordePlayerStopRadiusMM = 1000;
+	constexpr int32 HordePlayerStopRadiusMM = 1500;
 
 	using FHordeSpatialGrid = TMap<FIntPoint, TArray<int32>>;
 
@@ -357,11 +357,11 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 						const int32 Sign = Enemy.NetworkID < Enemies[OtherIndex].NetworkID ? 1 : -1;
 						if ((PairHash & 1u) == 0)
 						{
-							SeparationX += Sign * 750;
+							SeparationX += Sign * 1000;
 						}
 						else
 						{
-							SeparationY += Sign * 750;
+							SeparationY += Sign * 1000;
 						}
 						continue;
 					}
@@ -445,8 +445,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 							const uint32 PairHash = Enemies[Index].NetworkID ^
 								(Enemies[OtherIndex].NetworkID * 2654435761u);
 							const int32 Sign = (PairHash & 1u) == 0 ? 1 : -1;
-							NextPositions[Index].X += Sign * 375;
-							NextPositions[OtherIndex].X -= Sign * 375;
+							NextPositions[Index].X += Sign * 500;
+							NextPositions[OtherIndex].X -= Sign * 500;
 							continue;
 						}
 
