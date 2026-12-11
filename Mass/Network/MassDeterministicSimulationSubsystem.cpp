@@ -262,8 +262,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		const int32 EnemyIndex = FindEnemyIndex(Command.NetworkID);
 		if (Command.NetworkID == 0)
 		{
-			// Keep both replicated player positions. Enemies use both positions
-			// for avoidance; neither player is ever selected as a movement target.
+			// Keep both replicated player positions. Each enemy chases the nearer
+			// player while outside the safety radius and avoids players up close.
 			PrimaryPlayerPositionMM = Command.TargetMM;
 			bHasPrimaryPlayerPosition = true;
 			bHasSecondaryPlayerPosition = Command.bUseSecondaryTarget;
@@ -302,7 +302,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 	const int64 NeighborRadiusSquared =
 		static_cast<int64>(HordeBoidsNeighborRadiusMM) * HordeBoidsNeighborRadiusMM;
 
-	// Deterministic Boids: player avoidance, separation, alignment and cohesion.
+	// Deterministic Boids: nearest-player seeking, close-range avoidance,
+	// separation, alignment and cohesion.
 	// All calculations use integer millimeters and stable NetworkID iteration order.
 	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
 	{
