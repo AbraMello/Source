@@ -123,12 +123,31 @@ void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
 	EnemyInstances->MarkRenderStateDirty();
 	EnemyInstances->UpdateBounds();
 
+	FIntVector MinPosition = States[0].PositionMM;
+	FIntVector MaxPosition = States[0].PositionMM;
+	TSet<FIntVector> UniquePositions;
+	UniquePositions.Reserve(States.Num());
+	for (const FMassDeterministicEnemyState& State : States)
+	{
+		MinPosition.X = FMath::Min(MinPosition.X, State.PositionMM.X);
+		MinPosition.Y = FMath::Min(MinPosition.Y, State.PositionMM.Y);
+		MinPosition.Z = FMath::Min(MinPosition.Z, State.PositionMM.Z);
+		MaxPosition.X = FMath::Max(MaxPosition.X, State.PositionMM.X);
+		MaxPosition.Y = FMath::Max(MaxPosition.Y, State.PositionMM.Y);
+		MaxPosition.Z = FMath::Max(MaxPosition.Z, State.PositionMM.Z);
+		UniquePositions.Add(State.PositionMM);
+	}
+
 	UE_LOG(LogTemp, Display,
-		TEXT("MASS LOCKSTEP VISUALIZATION READY: Instances=%d Mesh=%s ActorLocation=%s FirstLocation=%s ComponentVisible=%d Bounds=%s"),
+		TEXT("MASS LOCKSTEP VISUALIZATION READY: Instances=%d UniquePositions=%d MinMM=%s MaxMM=%s FirstMM=%s MiddleMM=%s LastMM=%s ActorLocation=%s ComponentVisible=%d Bounds=%s"),
 		States.Num(),
-		*GetNameSafe(EnemyInstances->GetStaticMesh()),
+		UniquePositions.Num(),
+		*MinPosition.ToString(),
+		*MaxPosition.ToString(),
+		*States[0].PositionMM.ToString(),
+		*States[States.Num() / 2].PositionMM.ToString(),
+		*States.Last().PositionMM.ToString(),
 		*GetActorLocation().ToString(),
-		States.IsEmpty() ? TEXT("None") : *FVector(States[0].PositionMM.X / 10.0, States[0].PositionMM.Y / 10.0, States[0].PositionMM.Z / 10.0 + 100.0).ToString(),
 		EnemyInstances->IsVisible() ? 1 : 0,
 		*EnemyInstances->Bounds.GetBox().ToString());
 }
