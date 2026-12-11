@@ -331,7 +331,7 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			const int64 DeltaY = static_cast<int64>(Position.Y) - PrimaryPlayerPositionMM.Y;
 			const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
 			const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
-			if (Distance > 0)
+			if (DistanceSquared < PlayerExclusionRadiusSquared && Distance > 0)
 			{
 				AvoidanceX += (DeltaX * 1000) / static_cast<int64>(Distance);
 				AvoidanceY += (DeltaY * 1000) / static_cast<int64>(Distance);
@@ -349,7 +349,7 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			const int64 DeltaY = static_cast<int64>(Position.Y) - SecondaryPlayerPositionMM.Y;
 			const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
 			const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
-			if (Distance > 0)
+			if (DistanceSquared < PlayerExclusionRadiusSquared && Distance > 0)
 			{
 				AvoidanceX += (DeltaX * 1000) / static_cast<int64>(Distance);
 				AvoidanceY += (DeltaY * 1000) / static_cast<int64>(Distance);
@@ -361,7 +361,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 				ClosestPlayerDeltaY = DeltaY;
 			}
 		}
-		if (AvoidanceX == 0 && AvoidanceY == 0 && ClosestPlayerDistanceSquared != MAX_int64)
+		if (AvoidanceX == 0 && AvoidanceY == 0 &&
+			ClosestPlayerDistanceSquared < PlayerExclusionRadiusSquared)
 		{
 			const uint64 ClosestDistance = IntegerSquareRoot(
 				static_cast<uint64>(ClosestPlayerDistanceSquared));
