@@ -79,15 +79,19 @@ public:
 	bool HasInitialSnapshot() const { return !bWaitingForInitialSnapshot; }
 
 	uint64 GetStateChecksum() const;
+	bool GetStateChecksumAtTick(uint64 Tick, uint64& OutChecksum) const;
 	uint64 GetSimulationTick() const { return SimulationTick; }
 	int32 GetEnemyCount() const { return Enemies.Num(); }
 
 private:
 	int32 FindEnemyIndex(uint32 NetworkID) const;
 	void SortEnemies();
+	void RecordChecksumHistory();
 
 	TArray<FMassDeterministicEnemyState> Enemies;
 	TArray<FMassDeterministicTargetCommand> PendingCommands;
+	TMap<uint64, uint64> RecentChecksums;
+	TArray<uint64> RecentChecksumTicks;
 	double AccumulatedTimeSeconds = 0.0;
 	uint64 SimulationTick = 0;
 	uint64 AuthoritativeTick = 0;
