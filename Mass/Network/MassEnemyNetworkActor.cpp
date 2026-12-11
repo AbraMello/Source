@@ -382,9 +382,18 @@ void AMassEnemyNetworkActor::UpdateHordeTarget(float DeltaSeconds)
 
 	if (LastQueuedHordeTargetMM.X != MAX_int32)
 	{
-		const int64 DeltaX = static_cast<int64>(NewTargetMM.X) - LastQueuedHordeTargetMM.X;
-		const int64 DeltaY = static_cast<int64>(NewTargetMM.Y) - LastQueuedHordeTargetMM.Y;
-		if (DeltaX * DeltaX + DeltaY * DeltaY < 250 * 250)
+		const int64 PrimaryDeltaX = static_cast<int64>(NewTargetMM.X) - LastQueuedHordeTargetMM.X;
+		const int64 PrimaryDeltaY = static_cast<int64>(NewTargetMM.Y) - LastQueuedHordeTargetMM.Y;
+		const int64 SecondaryDeltaX =
+			static_cast<int64>(SecondaryTargetMM.X) - LastQueuedSecondaryHordeTargetMM.X;
+		const int64 SecondaryDeltaY =
+			static_cast<int64>(SecondaryTargetMM.Y) - LastQueuedSecondaryHordeTargetMM.Y;
+		const bool bPrimaryMoved =
+			PrimaryDeltaX * PrimaryDeltaX + PrimaryDeltaY * PrimaryDeltaY >= 250 * 250;
+		const bool bSecondaryMoved =
+			SecondaryDeltaX * SecondaryDeltaX + SecondaryDeltaY * SecondaryDeltaY >= 250 * 250;
+		if (!bPrimaryMoved && !bSecondaryMoved &&
+			bUseSecondaryTarget == bLastQueuedHordeTargetUsedSecondary)
 		{
 			return;
 		}
@@ -392,6 +401,8 @@ void AMassEnemyNetworkActor::UpdateHordeTarget(float DeltaSeconds)
 
 	QueueTargetChange(0, NewTargetMM, SecondaryTargetMM, bUseSecondaryTarget);
 	LastQueuedHordeTargetMM = NewTargetMM;
+	LastQueuedSecondaryHordeTargetMM = SecondaryTargetMM;
+	bLastQueuedHordeTargetUsedSecondary = bUseSecondaryTarget;
 }
 
 void AMassEnemyNetworkActor::StartMovementTest()
