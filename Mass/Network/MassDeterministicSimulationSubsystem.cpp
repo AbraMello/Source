@@ -393,6 +393,7 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 					}
 				}
 			}
+			}
 		}
 
 		if (NeighborCount > 0)
