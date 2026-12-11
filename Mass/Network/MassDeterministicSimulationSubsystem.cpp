@@ -45,7 +45,7 @@ namespace
 
 void UMassDeterministicSimulationSubsystem::Tick(float DeltaTime)
 {
-	if (bWaitingForInitialSnapshot)
+	if (bWaitingForInitialSnapshot || bSimulationPaused)
 	{
 		return;
 	}
@@ -218,6 +218,11 @@ bool UMassDeterministicSimulationSubsystem::GetEnemyPosition(uint32 NetworkID, F
 
 void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 {
+	if (bSimulationPaused || bWaitingForInitialSnapshot)
+	{
+		return;
+	}
+
 	const uint64 NextTick = SimulationTick + 1;
 	for (int32 CommandIndex = 0; CommandIndex < PendingCommands.Num();)
 	{
