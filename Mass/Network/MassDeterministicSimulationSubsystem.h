@@ -49,6 +49,9 @@ struct MASS_API FMassDeterministicEnemyState
 
 	UPROPERTY()
 	int32 SpeedMMPerSecond = 0;
+
+	UPROPERTY()
+	FIntVector VelocityMMPerSecond = FIntVector::ZeroValue;
 };
 
 /** Fixed-step integer simulation. In networked games its clock is driven by the server anchor. */
