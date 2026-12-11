@@ -129,7 +129,9 @@ public:
 	void RefreshInitialSnapshot();
 
 	UFUNCTION(BlueprintCallable, Category = "Mass|Network")
-	void QueueTargetChange(int32 NetworkID, const FIntVector& NewTargetMM);
+	void QueueTargetChange(int32 NetworkID, const FIntVector& NewTargetMM,
+		const FIntVector& SecondaryTargetMM = FIntVector::ZeroValue,
+		bool bUseSecondaryTarget = false);
 
 	UFUNCTION(BlueprintCallable, Category = "Mass|Network")
 	void SetLockstepPaused(bool bPaused);
