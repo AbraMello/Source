@@ -5,6 +5,52 @@
 #include "MassDeterministicSimulationSubsystem.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
+
+namespace
+{
+	void HandleMassLockstepPauseCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World || Args.Num() != 1)
+		{
+			UE_LOG(LogTemp, Display,
+				TEXT("Usage: Mass.Lockstep.Pause 1 (pause) or Mass.Lockstep.Pause 0 (resume)"));
+			return;
+		}
+
+		const FString Value = Args[0];
+		const bool bPauseValue = Value.Equals(TEXT("1")) ||
+			Value.Equals(TEXT("true"), ESearchCase::IgnoreCase) ||
+			Value.Equals(TEXT("pause"), ESearchCase::IgnoreCase);
+		const bool bResumeValue = Value.Equals(TEXT("0")) ||
+			Value.Equals(TEXT("false"), ESearchCase::IgnoreCase) ||
+			Value.Equals(TEXT("resume"), ESearchCase::IgnoreCase);
+		if (!bPauseValue && !bResumeValue)
+		{
+			UE_LOG(LogTemp, Warning,
+				TEXT("MASS LOCKSTEP: Use Mass.Lockstep.Pause 1 or Mass.Lockstep.Pause 0"));
+			return;
+		}
+
+		for (TActorIterator<AMassEnemyNetworkActor> It(World); It; ++It)
+		{
+			if (It->HasAuthority())
+			{
+				It->SetLockstepPaused(bPauseValue);
+				return;
+			}
+		}
+
+		UE_LOG(LogTemp, Warning,
+			TEXT("MASS LOCKSTEP: No authoritative MassEnemyNetworkActor found in this world."));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs MassLockstepPauseCommand(
+		TEXT("Mass.Lockstep.Pause"),
+		TEXT("Pause/resume the server-authoritative deterministic Mass simulation. Usage: Mass.Lockstep.Pause 1|0"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&HandleMassLockstepPauseCommand));
+}
 
 AMassEnemyNetworkActor::AMassEnemyNetworkActor()
 {
@@ -460,6 +506,32 @@ void AMassEnemyNetworkActor::OnRep_ServerStateChecksum()
 	CheckLocalStateAgainstServer();
 }
 
+void AMassEnemyNetworkActor::OnRep_ServerSimulationPaused()
+{
+	ApplyAuthoritativeTick();
+	UE_LOG(LogTemp, Display,
+		TEXT("MASS LOCKSTEP PAUSE STATE RECEIVED: Paused=%d Tick=%lld"),
+		bServerSimulationPaused ? 1 : 0,
+		ServerSimulationTick);
+}
+
+void AMassEnemyNetworkActor::SetLockstepPaused(bool bPaused)
+{
+	if (!HasAuthority() || bServerSimulationPaused == bPaused)
+	{
+		return;
+	}
+
+	bServerSimulationPaused = bPaused;
+	ApplyAuthoritativeTick();
+	ForceNetUpdate();
+
+	UE_LOG(LogTemp, Display,
+		TEXT("MASS LOCKSTEP PAUSE STATE CHANGED: Paused=%d Tick=%lld"),
+		bServerSimulationPaused ? 1 : 0,
+		ServerSimulationTick);
+}
+
 void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 {
 	if (HasAuthority())
@@ -514,6 +586,7 @@ void AMassEnemyNetworkActor::ApplyAuthoritativeTick()
 		if (UMassDeterministicSimulationSubsystem* Simulation =
 			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
 		{
+			Simulation->SetSimulationPaused(bServerSimulationPaused);
 			if (!HasAuthority())
 			{
 				Simulation->SetCommandSequenceWatermark(
@@ -534,4 +607,5 @@ void AMassEnemyNetworkActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerChecksumTick);
 	DOREPLIFETIME(AMassEnemyNetworkActor, TargetCommands);
 	DOREPLIFETIME(AMassEnemyNetworkActor, ServerCommandSequence);
+	DOREPLIFETIME(AMassEnemyNetworkActor, bServerSimulationPaused);
 }
