@@ -269,7 +269,8 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 	}
 
 	FMassDeterministicTargetCommand Command;
-	Command.ExecuteTick = static_cast<int64>(CurrentSimulationTick + 1);
+	// Leave a one-second lead so every client can receive the reliable command before execution.
+	Command.ExecuteTick = static_cast<int64>(CurrentSimulationTick + 20);
 	Command.Sequence = NextCommandSequence;
 	ServerCommandSequence = NextCommandSequence;
 	Command.NetworkID = static_cast<uint32>(NetworkID);
