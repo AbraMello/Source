@@ -313,6 +313,15 @@ void AMassEnemyNetworkActor::UpdateHordeTarget(float DeltaSeconds)
 		return;
 	}
 
+	UMassDeterministicSimulationSubsystem* Simulation =
+		World->GetSubsystem<UMassDeterministicSimulationSubsystem>();
+	if (!Simulation || Simulation->GetEnemyCount() == 0 || ServerSnapshotGeneration <= 0)
+	{
+		// Do not queue target commands before the first snapshot has captured
+		// the registered entities and their initial state.
+		return;
+	}
+
 	APawn* TargetPawn = nullptr;
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
