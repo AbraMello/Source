@@ -18,7 +18,7 @@ namespace
 	constexpr double GridOriginYCentimeters = 0.0;
 	constexpr double SpawnHeightCentimeters = 0.0;
 
-// First movement test: only a small, deterministic group moves at startup.
+// First movement test: configure a small group, but wait for a host command to move them.
 constexpr int32 MovingTestEnemyCount = 10;
 constexpr int32 MovingTestSpeedMMPerSecond = 1000;
 constexpr int32 MovingTestDistanceMM = 5000;
@@ -86,16 +86,13 @@ void UMassDeterministicEnemySpawnSubsystem::SpawnDistantEnemies(UWorld& World)
 			FMath::RoundToInt(SpawnLocation.Y * 10.0),
 			FMath::RoundToInt(SpawnLocation.Z * 10.0));
 
-		// Keep the other 9,940 enemies stationary while validating movement.
-		// The first ten travel exactly 5 metres along +X at 1 metre/second.
+		// All enemies begin stationary at their spawn positions. The first ten
+		// have movement speed configured, but receive their movement targets
+		// only when the host runs Mass.Lockstep.MoveTest after client sync.
 		Enemy.SpeedMMPerSecond = Index < MovingTestEnemyCount
 			? MovingTestSpeedMMPerSecond
 			: 0;
 		Enemy.TargetMM = Enemy.SpawnPositionMM;
-		if (Index < MovingTestEnemyCount)
-		{
-			Enemy.TargetMM.X += MovingTestDistanceMM;
-		}
 		Enemy.bHasSpawnKey = true;
 		Enemy.bRegisteredWithSimulation = false;
 
