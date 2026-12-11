@@ -98,13 +98,11 @@ void UMassDeterministicEnemyProcessor::Execute(
 
 				if (bIsAuthority)
 				{
-					const FVector Position = TransformFragments[Index].GetTransform().GetLocation();
+					// SpawnPositionMM is the authoritative deterministic spawn coordinate.
+					// Do not derive initial simulation state from an uninitialized Mass transform.
 					FMassDeterministicEnemyState& State = NewEnemyStates.AddDefaulted_GetRef();
 					State.NetworkID = Enemy.NetworkID;
-					State.PositionMM = FIntVector(
-						FMath::RoundToInt(Position.X * 10.0),
-						FMath::RoundToInt(Position.Y * 10.0),
-						FMath::RoundToInt(Position.Z * 10.0));
+					State.PositionMM = Enemy.SpawnPositionMM;
 					State.TargetMM = Enemy.TargetMM;
 					State.SpawnPositionMM = Enemy.SpawnPositionMM;
 					State.SpeedMMPerSecond = Enemy.SpeedMMPerSecond;
@@ -117,6 +115,28 @@ void UMassDeterministicEnemyProcessor::Execute(
 
 	if (bIsAuthority && !NewEnemyStates.IsEmpty())
 	{
+		TSet<FIntVector> UniqueSpawnPositions;
+		UniqueSpawnPositions.Reserve(NewEnemyStates.Num());
+		FIntVector MinPosition = NewEnemyStates[0].PositionMM;
+		FIntVector MaxPosition = NewEnemyStates[0].PositionMM;
+		for (const FMassDeterministicEnemyState& State : NewEnemyStates)
+		{
+			UniqueSpawnPositions.Add(State.PositionMM);
+			MinPosition.X = FMath::Min(MinPosition.X, State.PositionMM.X);
+			MinPosition.Y = FMath::Min(MinPosition.Y, State.PositionMM.Y);
+			MinPosition.Z = FMath::Min(MinPosition.Z, State.PositionMM.Z);
+			MaxPosition.X = FMath::Max(MaxPosition.X, State.PositionMM.X);
+			MaxPosition.Y = FMath::Max(MaxPosition.Y, State.PositionMM.Y);
+			MaxPosition.Z = FMath::Max(MaxPosition.Z, State.PositionMM.Z);
+		}
+
+		UE_LOG(LogTemp, Display,
+			TEXT("MASS LOCKSTEP SPAWN KEY CHECK: Registered=%d UniquePositions=%d MinMM=%s MaxMM=%s FirstMM=%s LastMM=%s"),
+			NewEnemyStates.Num(), UniqueSpawnPositions.Num(),
+			*MinPosition.ToString(), *MaxPosition.ToString(),
+			*NewEnemyStates[0].PositionMM.ToString(),
+			*NewEnemyStates.Last().PositionMM.ToString());
+
 		Simulation->RegisterEnemies(NewEnemyStates);
 	}
 
