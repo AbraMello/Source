@@ -46,6 +46,32 @@ namespace
 			TEXT("MASS LOCKSTEP: No authoritative MassEnemyNetworkActor found in this world."));
 	}
 
+	void HandleMassLockstepMoveTestCommand(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!World || !Args.IsEmpty())
+		{
+			UE_LOG(LogTemp, Display, TEXT("Usage: Mass.Lockstep.MoveTest"));
+			return;
+		}
+
+		for (TActorIterator<AMassEnemyNetworkActor> It(World); It; ++It)
+		{
+			if (It->HasAuthority())
+			{
+				It->StartMovementTest();
+				return;
+			}
+		}
+
+		UE_LOG(LogTemp, Warning,
+			TEXT("MASS LOCKSTEP MOVE TEST: No authoritative MassEnemyNetworkActor found."));
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs MassLockstepMoveTestCommand(
+		TEXT("Mass.Lockstep.MoveTest"),
+		TEXT("Starts the deterministic ten-enemy movement test after initial synchronization."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&HandleMassLockstepMoveTestCommand));
+
 	FAutoConsoleCommandWithWorldAndArgs MassLockstepPauseCommand(
 		TEXT("Mass.Lockstep.Pause"),
 		TEXT("Pause/resume the server-authoritative deterministic Mass simulation. Usage: Mass.Lockstep.Pause 1|0"),
@@ -233,7 +259,7 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 	}
 
 	FMassDeterministicTargetCommand Command;
-	Command.ExecuteTick = ServerSimulationTick + 1;
+	Command.ExecuteTick = static_cast<int64>(FMath::Max<uint64>(Simulation ? Simulation->GetSimulationTick() : static_cast<uint64>(FMath::Max<int64>(0, ServerSimulationTick)), static_cast<uint64>(FMath::Max<int64>(0, ServerSimulationTick))) + 1);
 	Command.Sequence = NextCommandSequence;
 	ServerCommandSequence = NextCommandSequence;
 	Command.NetworkID = static_cast<uint32>(NetworkID);
@@ -253,6 +279,56 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 	}
 
 	ForceNetUpdate();
+}
+
+void AMassEnemyNetworkActor::StartMovementTest()
+{
+	if (!HasAuthority() || bMovementTestStarted)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	UMassDeterministicSimulationSubsystem* Simulation = World
+		? World->GetSubsystem<UMassDeterministicSimulationSubsystem>()
+		: nullptr;
+	if (!Simulation || Simulation->GetEnemyCount() < 10)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("MASS LOCKSTEP MOVE TEST: Simulation is not ready or has fewer than 10 enemies."));
+		return;
+	}
+
+	TSet<uint32> ClaimedIDs;
+	int32 QueuedCommands = 0;
+	for (int32 Index = 0; Index < 10; ++Index)
+	{
+		const FIntVector SpawnPositionMM(Index * 2500, 0, 0);
+		uint32 NetworkID = 0;
+		if (!Simulation->FindNetworkIDForSpawnKey(SpawnPositionMM, ClaimedIDs, NetworkID))
+		{
+			UE_LOG(LogTemp, Error,
+				TEXT("MASS LOCKSTEP MOVE TEST: Could not find enemy spawn key %s."),
+				*SpawnPositionMM.ToString());
+			continue;
+		}
+
+		ClaimedIDs.Add(NetworkID);
+		FIntVector TargetMM = SpawnPositionMM;
+		TargetMM.X += 5000;
+		QueueTargetChange(static_cast<int32>(NetworkID), TargetMM);
+		++QueuedCommands;
+	}
+
+	if (QueuedCommands == 10)
+	{
+		bMovementTestStarted = true;
+	}
+
+	UE_LOG(LogTemp, Display,
+		TEXT("MASS LOCKSTEP MOVE TEST STARTED: Queued=%d/10 StartTick=%lld"),
+		QueuedCommands,
+		static_cast<int64>(Simulation->GetSimulationTick()));
 }
 
 void AMassEnemyNetworkActor::ProcessReplicatedCommands()
