@@ -17,6 +17,11 @@ namespace
 	constexpr double GridOriginXCentimeters = 0.0;
 	constexpr double GridOriginYCentimeters = 0.0;
 	constexpr double SpawnHeightCentimeters = 0.0;
+
+// First movement test: only a small, deterministic group moves at startup.
+constexpr int32 MovingTestEnemyCount = 10;
+constexpr int32 MovingTestSpeedMMPerSecond = 1000;
+constexpr int32 MovingTestDistanceMM = 5000;
 }
 
 void UMassDeterministicEnemySpawnSubsystem::OnWorldBeginPlay(UWorld& InWorld)
@@ -76,12 +81,21 @@ void UMassDeterministicEnemySpawnSubsystem::SpawnDistantEnemies(UWorld& World)
 			Builder.GetOrCreate<FMassDeterministicEnemyFragment>();
 
 		Enemy.NetworkID = 0;
-		Enemy.SpeedMMPerSecond = 0;
-		Enemy.TargetMM = FIntVector(
+		Enemy.SpawnPositionMM = FIntVector(
 			FMath::RoundToInt(SpawnLocation.X * 10.0),
 			FMath::RoundToInt(SpawnLocation.Y * 10.0),
 			FMath::RoundToInt(SpawnLocation.Z * 10.0));
-		Enemy.SpawnPositionMM = Enemy.TargetMM;
+
+		// Keep the other 9,940 enemies stationary while validating movement.
+		// The first ten travel exactly 5 metres along +X at 1 metre/second.
+		Enemy.SpeedMMPerSecond = Index < MovingTestEnemyCount
+			? MovingTestSpeedMMPerSecond
+			: 0;
+		Enemy.TargetMM = Enemy.SpawnPositionMM;
+		if (Index < MovingTestEnemyCount)
+		{
+			Enemy.TargetMM.X += MovingTestDistanceMM;
+		}
 		Enemy.bHasSpawnKey = true;
 		Enemy.bRegisteredWithSimulation = false;
 
@@ -93,8 +107,11 @@ void UMassDeterministicEnemySpawnSubsystem::SpawnDistantEnemies(UWorld& World)
 	const int32 GridRows = (DefaultEnemyCount + GridWidth - 1) / GridWidth;
 
 	UE_LOG(LogTemp, Display,
-		TEXT("MASS LOCKSTEP SPAWN COMPLETE: Created=%d NetMode=%d Grid=%dx%d Spacing=%.0fcm"),
+		TEXT("MASS LOCKSTEP SPAWN COMPLETE: Created=%d MovingTestEnemies=%d TestSpeed=%dmm/s TestDistance=%dmm NetMode=%d Grid=%dx%d Spacing=%.0fcm"),
 		DefaultEnemyCount,
+		MovingTestEnemyCount,
+		MovingTestSpeedMMPerSecond,
+		MovingTestDistanceMM,
 		static_cast<int32>(World.GetNetMode()),
 		GridWidth,
 		GridRows,
