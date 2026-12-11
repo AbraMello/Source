@@ -611,11 +611,51 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		}
 	}
 
-	// Player avoidance is handled through continuous velocity steering above.
-	// No post-simulation position snapping is performed.
+	// Enforce the player safety radius after crowd separation. Steering alone
+	// cannot stop a moving player from entering an enemy's position, because
+	// player movement is owned by the Character/Pawn and is not part of this
+	// deterministic enemy simulation. Correct only enemies that are inside
+	// the five-meter radius, then keep their position outside that boundary.
+	auto EnforcePlayerSafetyRadius = [&](FIntVector& EnemyPosition, uint32 NetworkID,
+		const FIntVector& PlayerPosition)
+	{
+		int64 DeltaX = static_cast<int64>(EnemyPosition.X) - PlayerPosition.X;
+		int64 DeltaY = static_cast<int64>(EnemyPosition.Y) - PlayerPosition.Y;
+		const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+		const int64 RadiusSquared =
+			static_cast<int64>(HordePlayerExclusionRadiusMM) * HordePlayerExclusionRadiusMM;
+		if (DistanceSquared >= RadiusSquared)
+		{
+			return;
+		}
+
+		uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
+		if (Distance == 0)
+		{
+			// Stable fallback direction for an exact position overlap.
+			DeltaX = (NetworkID & 1u) == 0 ? 1000 : -1000;
+			DeltaY = 0;
+			Distance = 1000;
+		}
+
+		EnemyPosition.X = PlayerPosition.X + static_cast<int32>(
+			(DeltaX * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance));
+		EnemyPosition.Y = PlayerPosition.Y + static_cast<int32>(
+			(DeltaY * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance));
+	};
 
 	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
 	{
+		if (bHasPrimaryPlayerPosition)
+		{
+			EnforcePlayerSafetyRadius(
+				NextPositions[Index], Enemies[Index].NetworkID, PrimaryPlayerPositionMM);
+		}
+		if (bHasSecondaryPlayerPosition)
+		{
+			EnforcePlayerSafetyRadius(
+				NextPositions[Index], Enemies[Index].NetworkID, SecondaryPlayerPositionMM);
+		}
 		Enemies[Index].PositionMM = NextPositions[Index];
 	}
 	++SimulationTick;
