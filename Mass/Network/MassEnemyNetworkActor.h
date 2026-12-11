@@ -91,6 +91,7 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
 	int64 ServerChecksumTick = 0;
 
+	// Replicated pause state shared by the listen server and every connected client.
 	UPROPERTY(ReplicatedUsing = OnRep_ServerSimulationPaused, BlueprintReadOnly, Category = "Mass|Network")
 	bool bServerSimulationPaused = false;
 
