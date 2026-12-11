@@ -429,7 +429,7 @@ void AMassEnemyNetworkActor::StartMovementTest()
 		ClaimedIDs.Add(NetworkID);
 		FIntVector TargetMM = SpawnPositionMM;
 		TargetMM.X += 5000;
-		QueueTargetChange(static_cast<int32>(NetworkID), TargetMM);
+		QueueTargetChange(static_cast<int32>(NetworkID), TargetMM, FIntVector::ZeroValue, false);
 		++QueuedCommands;
 	}
 
