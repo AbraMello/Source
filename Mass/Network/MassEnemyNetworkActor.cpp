@@ -489,9 +489,9 @@ void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 			if (LocalChecksum != ServerStateChecksum)
 			{
 				UE_LOG(LogTemp, Error,
-					TEXT("MASS LOCKSTEP CHECKSUM MISMATCH: LocalTick=%llu ServerTick=%lld Local=%lld Server=%lld. Simulation paused."),
-					static_cast<unsigned long long>(LocalTick),
+					TEXT("MASS LOCKSTEP CHECKSUM MISMATCH: ChecksumTick=%lld CurrentLocalTick=%llu Local=%lld Server=%lld. Simulation paused."),
 					ServerChecksumTick,
+					static_cast<unsigned long long>(Simulation->GetSimulationTick()),
 					LocalChecksum,
 					ServerStateChecksum);
 				Simulation->WaitForInitialSnapshot();
