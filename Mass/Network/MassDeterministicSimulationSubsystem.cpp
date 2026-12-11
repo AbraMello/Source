@@ -6,7 +6,7 @@
 
 namespace
 {
-	constexpr int32 HordeSeparationRadiusMM = 1200;
+	constexpr int32 HordeSeparationRadiusMM = 2500;
 	constexpr int32 HordeBoidsNeighborRadiusMM = 5000;
 	constexpr int32 HordeSpatialCellSizeMM = 5000;
 	constexpr int32 HordePlayerExclusionRadiusMM = 5000;
@@ -465,8 +465,10 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 
 		// Player avoidance and close-contact separation dominate; alignment and
 		// cohesion keep the horde moving as a coordinated crowd.
-		int64 SteeringX = AvoidanceX * 3 + SeparationX * 5 + AlignmentX + CohesionX;
-		int64 SteeringY = AvoidanceY * 3 + SeparationY * 5 + AlignmentY + CohesionY;
+		// Keep agents spread over a wider area. Separation is stronger than
+		// cohesion so the horde does not collapse into a tight clump.
+		int64 SteeringX = AvoidanceX * 3 + SeparationX * 8 + AlignmentX + CohesionX / 3;
+		int64 SteeringY = AvoidanceY * 3 + SeparationY * 8 + AlignmentY + CohesionY / 3;
 		const uint64 SteeringLength = IntegerSquareRoot(
 			static_cast<uint64>(SteeringX * SteeringX + SteeringY * SteeringY));
 		if (SteeringLength == 0)
