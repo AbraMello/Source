@@ -133,6 +133,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Mass|Network")
 	void SetLockstepPaused(bool bPaused);
 
+	/** Starts the ten-enemy movement test after clients have completed the initial snapshot. */
+	void StartMovementTest();
+
 private:
 	double TickAccumulatorSeconds = 0.0;
 	double ChecksumAccumulatorSeconds = 0.0;
@@ -146,6 +149,7 @@ private:
 	double SnapshotStartDelaySeconds = 0.0;
 	uint32 NextCommandSequence = 0;
 	uint32 LastReceivedCommandSequence = 0;
+	bool bMovementTestStarted = false;
 	TArray<FMassDeterministicEnemyState> ServerSnapshotStates;
 	TArray<FMassDeterministicEnemyState> ClientSnapshotAssembly;
 	int64 PendingSnapshotTick = 0;
