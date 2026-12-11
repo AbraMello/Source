@@ -292,12 +292,15 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 	// Build a deterministic 2D spatial hash. Each agent only inspects its
 	// neighboring cells instead of comparing against all 9,950 other agents.
 	TArray<FIntVector> CurrentPositions;
+	TArray<FIntVector> CurrentVelocities;
 	TArray<FIntVector> NextPositions;
 	CurrentPositions.Reserve(Enemies.Num());
+	CurrentVelocities.Reserve(Enemies.Num());
 	NextPositions.Reserve(Enemies.Num());
 	for (const FMassDeterministicEnemyState& Enemy : Enemies)
 	{
 		CurrentPositions.Add(Enemy.PositionMM);
+		CurrentVelocities.Add(Enemy.VelocityMMPerSecond);
 		NextPositions.Add(Enemy.PositionMM);
 	}
 
@@ -365,8 +368,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 					++NeighborCount;
 					CohesionX += OtherPosition.X;
 					CohesionY += OtherPosition.Y;
-					AlignmentX += Enemies[OtherIndex].VelocityMMPerSecond.X;
-					AlignmentY += Enemies[OtherIndex].VelocityMMPerSecond.Y;
+					AlignmentX += CurrentVelocities[OtherIndex].X;
+					AlignmentY += CurrentVelocities[OtherIndex].Y;
 
 					if (DistanceSquared < SeparationRadiusSquared)
 					{
@@ -410,8 +413,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 				CohesionX = 0;
 				CohesionY = 0;
 			}
-			AlignmentX = (AlignmentX / NeighborCount) - Enemy.VelocityMMPerSecond.X;
-			AlignmentY = (AlignmentY / NeighborCount) - Enemy.VelocityMMPerSecond.Y;
+			AlignmentX = (AlignmentX / NeighborCount) - CurrentVelocities[Index].X;
+			AlignmentY = (AlignmentY / NeighborCount) - CurrentVelocities[Index].Y;
 			const uint64 AlignmentLength = IntegerSquareRoot(
 				static_cast<uint64>(AlignmentX * AlignmentX + AlignmentY * AlignmentY));
 			if (AlignmentLength > 0)
