@@ -72,6 +72,26 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 				PendingSnapshotChunkCount,
 				PendingSnapshotTick,
 				ServerSimulationTick);
+
+			if (LastAppliedSnapshotGeneration > 0)
+			{
+				if (UWorld* World = GetWorld())
+				{
+					if (UMassDeterministicSimulationSubsystem* Simulation =
+						World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
+					{
+						UE_LOG(LogTemp, Display,
+							TEXT("MASS LOCKSTEP CLIENT SYNC: LocalTick=%llu ServerTick=%lld ChecksumTick=%lld LocalChecksum=%lld ServerChecksum=%lld ReceivedCommands=%u RequiredCommands=%u"),
+							static_cast<unsigned long long>(Simulation->GetSimulationTick()),
+							ServerSimulationTick,
+							ServerChecksumTick,
+							static_cast<int64>(Simulation->GetStateChecksum()),
+							ServerStateChecksum,
+							LastReceivedCommandSequence,
+							ServerCommandSequence);
+					}
+				}
+			}
 		}
 
 		ProcessReplicatedCommands();
@@ -106,6 +126,14 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 			{
 				ServerStateChecksum = static_cast<int64>(Simulation->GetStateChecksum());
 				ServerChecksumTick = static_cast<int64>(Simulation->GetSimulationTick());
+
+				UE_LOG(LogTemp, Display,
+					TEXT("MASS LOCKSTEP SERVER SYNC: ClockTick=%lld SimulationTick=%lld Enemies=%d Checksum=%lld Commands=%u"),
+					ServerSimulationTick,
+					ServerChecksumTick,
+					Simulation->GetEnemyCount(),
+					ServerStateChecksum,
+					ServerCommandSequence);
 			}
 		}
 
