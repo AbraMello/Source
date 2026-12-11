@@ -22,6 +22,12 @@ struct MASS_API FMassDeterministicTargetCommand
 
 	UPROPERTY()
 	FIntVector TargetMM = FIntVector::ZeroValue;
+
+	UPROPERTY()
+	FIntVector SecondaryTargetMM = FIntVector::ZeroValue;
+
+	UPROPERTY()
+	bool bUseSecondaryTarget = false;
 };
 
 USTRUCT()
