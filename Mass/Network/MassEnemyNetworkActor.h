@@ -145,6 +145,8 @@ private:
 	double SnapshotSendAccumulatorSeconds = 0.0;
 	double HordeTargetAccumulatorSeconds = 0.0;
 	FIntVector LastQueuedHordeTargetMM = FIntVector(MAX_int32, MAX_int32, MAX_int32);
+	FIntVector LastQueuedSecondaryHordeTargetMM = FIntVector(MAX_int32, MAX_int32, MAX_int32);
+	bool bLastQueuedHordeTargetUsedSecondary = false;
 	int64 LastComparedChecksumTick = -1;
 	int32 LastAppliedSnapshotGeneration = 0;
 	int32 ExpectedClientChunkIndex = 0;
