@@ -6,9 +6,10 @@
 
 namespace
 {
-	constexpr int32 HordeSeparationRadiusMM = 1000;
-	constexpr int32 HordeSpatialCellSizeMM = 1000;
-	constexpr int32 HordePlayerStopRadiusMM = 1500;
+	constexpr int32 HordeSeparationRadiusMM = 1200;
+	constexpr int32 HordeBoidsNeighborRadiusMM = 5000;
+	constexpr int32 HordeSpatialCellSizeMM = 5000;
+	constexpr int32 HordePlayerExclusionRadiusMM = 20000;
 
 	using FHordeSpatialGrid = TMap<FIntPoint, TArray<int32>>;
 
@@ -147,6 +148,7 @@ bool UMassDeterministicSimulationSubsystem::RegisterEnemy(uint32 NetworkID, cons
 		Existing.PositionMM = InitialPositionMM;
 		Existing.TargetMM = TargetMM;
 		Existing.SpeedMMPerSecond = FMath::Max(0, SpeedMMPerSecond);
+		Existing.VelocityMMPerSecond = FIntVector::ZeroValue;
 		return true;
 	}
 
@@ -155,6 +157,7 @@ bool UMassDeterministicSimulationSubsystem::RegisterEnemy(uint32 NetworkID, cons
 	NewEnemy.PositionMM = InitialPositionMM;
 	NewEnemy.TargetMM = TargetMM;
 	NewEnemy.SpeedMMPerSecond = FMath::Max(0, SpeedMMPerSecond);
+	NewEnemy.VelocityMMPerSecond = FIntVector::ZeroValue;
 	SortEnemies();
 	return true;
 }
@@ -303,38 +306,44 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 
 	const int64 SeparationRadiusSquared =
 		static_cast<int64>(HordeSeparationRadiusMM) * HordeSeparationRadiusMM;
-	const int64 PlayerStopRadiusSquared =
-		static_cast<int64>(HordePlayerStopRadiusMM) * HordePlayerStopRadiusMM;
+	const int64 NeighborRadiusSquared =
+		static_cast<int64>(HordeBoidsNeighborRadiusMM) * HordeBoidsNeighborRadiusMM;
+	const int64 PlayerExclusionRadiusSquared =
+		static_cast<int64>(HordePlayerExclusionRadiusMM) * HordePlayerExclusionRadiusMM;
 
+	// Deterministic Boids: seek, separation, alignment and cohesion. All
+	// calculations use integer millimeters and stable NetworkID iteration order.
 	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
 	{
-		const FMassDeterministicEnemyState& Enemy = Enemies[Index];
+		FMassDeterministicEnemyState& Enemy = Enemies[Index];
 		if (Enemy.SpeedMMPerSecond <= 0)
 		{
+			Enemy.VelocityMMPerSecond = FIntVector::ZeroValue;
 			continue;
 		}
 
-		const FIntVector& Position = CurrentPositions[Index];
+		const FIntVector Position = CurrentPositions[Index];
 		const int64 TargetDeltaX = static_cast<int64>(Enemy.TargetMM.X) - Position.X;
 		const int64 TargetDeltaY = static_cast<int64>(Enemy.TargetMM.Y) - Position.Y;
-		const uint64 TargetDistanceSquared =
-			static_cast<uint64>(TargetDeltaX * TargetDeltaX) +
-			static_cast<uint64>(TargetDeltaY * TargetDeltaY);
-		const uint64 TargetDistance = IntegerSquareRoot(TargetDistanceSquared);
+		const int64 TargetDistanceSquared = TargetDeltaX * TargetDeltaX + TargetDeltaY * TargetDeltaY;
+		const uint64 TargetDistance = IntegerSquareRoot(static_cast<uint64>(TargetDistanceSquared));
 
-		int64 DesiredX = 0;
-		int64 DesiredY = 0;
-		if (TargetDistanceSquared > static_cast<uint64>(PlayerStopRadiusSquared) &&
-			TargetDistance > 0)
+		int64 SeekX = 0;
+		int64 SeekY = 0;
+		if (TargetDistanceSquared > PlayerExclusionRadiusSquared && TargetDistance > 0)
 		{
-			DesiredX = (TargetDeltaX * 1000) / static_cast<int64>(TargetDistance);
-			DesiredY = (TargetDeltaY * 1000) / static_cast<int64>(TargetDistance);
+			SeekX = (TargetDeltaX * 1000) / static_cast<int64>(TargetDistance);
+			SeekY = (TargetDeltaY * 1000) / static_cast<int64>(TargetDistance);
 		}
 
-		// Separation steers away from nearby agents. A stronger weight makes
-		// avoiding a close neighbor more important than moving directly forward.
 		int64 SeparationX = 0;
 		int64 SeparationY = 0;
+		int64 AlignmentX = 0;
+		int64 AlignmentY = 0;
+		int64 CohesionX = 0;
+		int64 CohesionY = 0;
+		int32 NeighborCount = 0;
+
 		const FIntPoint Cell = GetHordeSpatialCell(Position);
 		for (int32 CellY = -1; CellY <= 1; ++CellY)
 		{
@@ -342,80 +351,139 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			{
 				const TArray<int32>* Neighbors =
 					SpatialGrid.Find(FIntPoint(Cell.X + CellX, Cell.Y + CellY));
-				if (!Neighbors)
-				{
-					continue;
-				}
+				if (!Neighbors) continue;
 
 				for (const int32 OtherIndex : *Neighbors)
 				{
-					if (OtherIndex == Index)
-					{
-						continue;
-					}
-
+					if (OtherIndex == Index) continue;
 					const FIntVector& OtherPosition = CurrentPositions[OtherIndex];
-					const int64 AwayX = static_cast<int64>(Position.X) - OtherPosition.X;
-					const int64 AwayY = static_cast<int64>(Position.Y) - OtherPosition.Y;
-					const int64 DistanceSquared = AwayX * AwayX + AwayY * AwayY;
-					if (DistanceSquared >= SeparationRadiusSquared)
-					{
-						continue;
-					}
+					const int64 DeltaX = static_cast<int64>(OtherPosition.X) - Position.X;
+					const int64 DeltaY = static_cast<int64>(OtherPosition.Y) - Position.Y;
+					const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+					if (DistanceSquared > NeighborRadiusSquared) continue;
 
-					if (DistanceSquared == 0)
+					++NeighborCount;
+					CohesionX += OtherPosition.X;
+					CohesionY += OtherPosition.Y;
+					AlignmentX += Enemies[OtherIndex].VelocityMMPerSecond.X;
+					AlignmentY += Enemies[OtherIndex].VelocityMMPerSecond.Y;
+
+					if (DistanceSquared < SeparationRadiusSquared)
 					{
-						// Stable opposite directions for entities at exactly the same point.
-						const uint32 PairHash = Enemy.NetworkID ^
-							(Enemies[OtherIndex].NetworkID * 2654435761u);
-						const int32 Sign = Enemy.NetworkID < Enemies[OtherIndex].NetworkID ? 1 : -1;
-						if ((PairHash & 1u) == 0)
+						if (DistanceSquared == 0)
 						{
-							SeparationX += Sign * 1000;
+							const int32 Sign = Enemy.NetworkID < Enemies[OtherIndex].NetworkID ? 1 : -1;
+							const uint32 PairHash = Enemy.NetworkID ^
+								(Enemies[OtherIndex].NetworkID * 2654435761u);
+							if ((PairHash & 1u) == 0) SeparationX += Sign * 1000;
+							else SeparationY += Sign * 1000;
 						}
 						else
 						{
-							SeparationY += Sign * 1000;
+							const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
+						if (Distance > 0)
+						{
+							const int64 Overlap = HordeSeparationRadiusMM - static_cast<int64>(Distance);
+						SeparationX -= (DeltaX * Overlap) / static_cast<int64>(Distance);
+						SeparationY -= (DeltaY * Overlap) / static_cast<int64>(Distance);
 						}
-						continue;
 					}
-
-					const uint64 Distance = IntegerSquareRoot(
-						static_cast<uint64>(DistanceSquared));
-					if (Distance == 0)
-					{
-						continue;
-					}
-
-					const int64 Overlap = HordeSeparationRadiusMM -
-						static_cast<int64>(Distance);
-					SeparationX += (AwayX * Overlap) / static_cast<int64>(Distance);
-					SeparationY += (AwayY * Overlap) / static_cast<int64>(Distance);
 				}
 			}
 		}
 
-		DesiredX += SeparationX * 3;
-		DesiredY += SeparationY * 3;
-		const uint64 DesiredLengthSquared =
-			static_cast<uint64>(DesiredX * DesiredX) +
-			static_cast<uint64>(DesiredY * DesiredY);
-		if (DesiredLengthSquared == 0)
+		if (NeighborCount > 0)
 		{
+			const int64 AverageX = CohesionX / NeighborCount;
+			const int64 AverageY = CohesionY / NeighborCount;
+			const int64 CohesionDeltaX = AverageX - Position.X;
+			const int64 CohesionDeltaY = AverageY - Position.Y;
+			const uint64 CohesionLength = IntegerSquareRoot(
+				static_cast<uint64>(CohesionDeltaX * CohesionDeltaX + CohesionDeltaY * CohesionDeltaY));
+			if (CohesionLength > 0)
+			{
+				CohesionX = (CohesionDeltaX * 1000) / static_cast<int64>(CohesionLength);
+				CohesionY = (CohesionDeltaY * 1000) / static_cast<int64>(CohesionLength);
+			}
+			else
+			{
+				CohesionX = 0;
+				CohesionY = 0;
+			}
+			AlignmentX = (AlignmentX / NeighborCount) - Enemy.VelocityMMPerSecond.X;
+			AlignmentY = (AlignmentY / NeighborCount) - Enemy.VelocityMMPerSecond.Y;
+			const uint64 AlignmentLength = IntegerSquareRoot(
+				static_cast<uint64>(AlignmentX * AlignmentX + AlignmentY * AlignmentY));
+			if (AlignmentLength > 0)
+			{
+				AlignmentX = (AlignmentX * 1000) / static_cast<int64>(AlignmentLength);
+				AlignmentY = (AlignmentY * 1000) / static_cast<int64>(AlignmentLength);
+			}
+		}
+
+		// Weights: separation dominates close contacts; seek keeps the flock
+		// progressing toward its selected player while cohesion/alignment shape flow.
+		int64 SteeringX = SeekX * 3 + SeparationX * 5 + AlignmentX + CohesionX;
+		int64 SteeringY = SeekY * 3 + SeparationY * 5 + AlignmentY + CohesionY;
+		const uint64 SteeringLength = IntegerSquareRoot(
+			static_cast<uint64>(SteeringX * SteeringX + SteeringY * SteeringY));
+		if (SteeringLength == 0)
+		{
+			Enemy.VelocityMMPerSecond = FIntVector::ZeroValue;
 			continue;
 		}
 
-		const uint64 DesiredLength = IntegerSquareRoot(DesiredLengthSquared);
-		if (DesiredLength == 0)
+		const int64 DesiredVelocityX =
+			(SteeringX * Enemy.SpeedMMPerSecond) / static_cast<int64>(SteeringLength);
+		const int64 DesiredVelocityY =
+			(SteeringY * Enemy.SpeedMMPerSecond) / static_cast<int64>(SteeringLength);
+
+		// Fixed 3:1 velocity blend prevents abrupt direction changes and is
+		// deterministic because it is evaluated only on the fixed simulation tick.
+		const int64 NewVelocityX =
+			(static_cast<int64>(Enemy.VelocityMMPerSecond.X) * 3 + DesiredVelocityX) / 4;
+		const int64 NewVelocityY =
+			(static_cast<int64>(Enemy.VelocityMMPerSecond.Y) * 3 + DesiredVelocityY) / 4;
+		const uint64 NewSpeed = IntegerSquareRoot(
+			static_cast<uint64>(NewVelocityX * NewVelocityX + NewVelocityY * NewVelocityY));
+		if (NewSpeed == 0)
 		{
+			Enemy.VelocityMMPerSecond = FIntVector::ZeroValue;
 			continue;
 		}
 
-		const int64 StepMM = FMath::Max(1, Enemy.SpeedMMPerSecond / SimulationRate);
-		NextPositions[Index].X += static_cast<int32>(
-			(DesiredX * StepMM) / static_cast<int64>(DesiredLength));
-		NextPositions[Index].Y += static_cast<int32>(
-			(DesiredY * StepMM) / static_cast<int64>(DesiredLength));
+		const int64 VelocityX = (NewVelocityX * Enemy.SpeedMMPerSecond) / static_cast<int64>(NewSpeed);
+		const int64 VelocityY = (NewVelocityY * Enemy.SpeedMMPerSecond) / static_cast<int64>(NewSpeed);
+		Enemy.VelocityMMPerSecond = FIntVector(
+			static_cast<int32>(VelocityX), static_cast<int32>(VelocityY), 0);
+
+		const int64 StepX = VelocityX / SimulationRate;
+		const int64 StepY = VelocityY / SimulationRate;
+		int64 ProposedX = static_cast<int64>(Position.X) + StepX;
+		int64 ProposedY = static_cast<int64>(Position.Y) + StepY;
+
+		// Enforce the 20m exclusion radius around the selected player target.
+		const int64 FromTargetX = ProposedX - Enemy.TargetMM.X;
+		const int64 FromTargetY = ProposedY - Enemy.TargetMM.Y;
+		const int64 FromTargetSquared = FromTargetX * FromTargetX + FromTargetY * FromTargetY;
+		if (FromTargetSquared < PlayerExclusionRadiusSquared)
+		{
+			const uint64 FromTargetLength = IntegerSquareRoot(static_cast<uint64>(FromTargetSquared));
+			if (FromTargetLength > 0)
+			{
+				ProposedX = Enemy.TargetMM.X +
+					(FromTargetX * HordePlayerExclusionRadiusMM) / static_cast<int64>(FromTargetLength);
+				ProposedY = Enemy.TargetMM.Y +
+					(FromTargetY * HordePlayerExclusionRadiusMM) / static_cast<int64>(FromTargetLength);
+			}
+			else
+			{
+				ProposedX = static_cast<int64>(Enemy.TargetMM.X) + HordePlayerExclusionRadiusMM;
+				ProposedY = Enemy.TargetMM.Y;
+			}
+		}
+		NextPositions[Index].X = static_cast<int32>(ProposedX);
+		NextPositions[Index].Y = static_cast<int32>(ProposedY);
 	}
 
 	// Resolve any remaining overlaps after steering. Two stable passes are
@@ -642,6 +710,9 @@ uint64 UMassDeterministicSimulationSubsystem::GetStateChecksum() const
 		Hash = HashInt32(Hash, Enemy.SpawnPositionMM.Y);
 		Hash = HashInt32(Hash, Enemy.SpawnPositionMM.Z);
 		Hash = HashInt32(Hash, Enemy.SpeedMMPerSecond);
+		Hash = HashInt32(Hash, Enemy.VelocityMMPerSecond.X);
+		Hash = HashInt32(Hash, Enemy.VelocityMMPerSecond.Y);
+		Hash = HashInt32(Hash, Enemy.VelocityMMPerSecond.Z);
 	}
 	return Hash;
 }
