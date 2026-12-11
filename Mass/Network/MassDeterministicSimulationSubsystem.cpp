@@ -613,6 +613,49 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		}
 	}
 
+	// Reapply player boundaries after crowd-overlap resolution, because
+	// separating two enemies can otherwise push one back into a player.
+	for (int32 Index = 0; Index < NextPositions.Num(); ++Index)
+	{
+		for (int32 Pass = 0; Pass < 2; ++Pass)
+		{
+			auto EnforceFinalPlayerExclusion = [&](const FIntVector& PlayerPosition)
+			{
+				const int64 DeltaX = static_cast<int64>(NextPositions[Index].X) - PlayerPosition.X;
+				const int64 DeltaY = static_cast<int64>(NextPositions[Index].Y) - PlayerPosition.Y;
+				const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+				if (DistanceSquared >= PlayerExclusionRadiusSquared)
+				{
+					return;
+				}
+				const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
+				if (Distance > 0)
+				{
+					NextPositions[Index].X = static_cast<int32>(
+						static_cast<int64>(PlayerPosition.X) +
+						(DeltaX * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance));
+					NextPositions[Index].Y = static_cast<int32>(
+						static_cast<int64>(PlayerPosition.Y) +
+						(DeltaY * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance));
+				}
+				else
+				{
+					const int32 Direction = (Enemies[Index].NetworkID & 1u) == 0 ? 1 : -1;
+					NextPositions[Index].X = PlayerPosition.X + Direction * HordePlayerExclusionRadiusMM;
+					NextPositions[Index].Y = PlayerPosition.Y;
+				}
+			};
+			if (bHasPrimaryPlayerPosition)
+			{
+				EnforceFinalPlayerExclusion(PrimaryPlayerPositionMM);
+			}
+			if (bHasSecondaryPlayerPosition)
+			{
+				EnforceFinalPlayerExclusion(SecondaryPlayerPositionMM);
+			}
+		}
+	}
+
 	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
 	{
 		Enemies[Index].PositionMM = NextPositions[Index];
