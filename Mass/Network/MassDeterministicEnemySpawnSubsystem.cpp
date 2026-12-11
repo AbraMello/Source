@@ -18,10 +18,8 @@ namespace
 	constexpr double GridOriginYCentimeters = 0.0;
 	constexpr double SpawnHeightCentimeters = 0.0;
 
-// First movement test: configure a small group, but wait for a host command to move them.
-constexpr int32 MovingTestEnemyCount = 10;
-constexpr int32 MovingTestSpeedMMPerSecond = 1000;
-constexpr int32 MovingTestDistanceMM = 5000;
+// All distant enemies participate in the server-authoritative horde simulation.
+constexpr int32 HordeSpeedMMPerSecond = 2200;
 }
 
 void UMassDeterministicEnemySpawnSubsystem::OnWorldBeginPlay(UWorld& InWorld)
@@ -86,12 +84,9 @@ void UMassDeterministicEnemySpawnSubsystem::SpawnDistantEnemies(UWorld& World)
 			FMath::RoundToInt(SpawnLocation.Y * 10.0),
 			FMath::RoundToInt(SpawnLocation.Z * 10.0));
 
-		// All enemies begin stationary at their spawn positions. The first ten
-		// have movement speed configured, but receive their movement targets
-		// only when the host runs Mass.Lockstep.MoveTest after client sync.
-		Enemy.SpeedMMPerSecond = Index < MovingTestEnemyCount
-			? MovingTestSpeedMMPerSecond
-			: 0;
+		// Every distant enemy moves toward the authoritative player target.
+		// The target is updated by MassEnemyNetworkActor as the player moves.
+		Enemy.SpeedMMPerSecond = HordeSpeedMMPerSecond;
 		Enemy.TargetMM = Enemy.SpawnPositionMM;
 		Enemy.bHasSpawnKey = true;
 		Enemy.bRegisteredWithSimulation = false;
@@ -104,11 +99,9 @@ void UMassDeterministicEnemySpawnSubsystem::SpawnDistantEnemies(UWorld& World)
 	const int32 GridRows = (DefaultEnemyCount + GridWidth - 1) / GridWidth;
 
 	UE_LOG(LogTemp, Display,
-		TEXT("MASS LOCKSTEP SPAWN COMPLETE: Created=%d MovingTestEnemies=%d TestSpeed=%dmm/s TestDistance=%dmm NetMode=%d Grid=%dx%d Spacing=%.0fcm"),
+		TEXT("MASS LOCKSTEP SPAWN COMPLETE: Created=%d HordeSpeed=%dmm/s NetMode=%d Grid=%dx%d Spacing=%.0fcm"),
 		DefaultEnemyCount,
-		MovingTestEnemyCount,
-		MovingTestSpeedMMPerSecond,
-		MovingTestDistanceMM,
+		HordeSpeedMMPerSecond,
 		static_cast<int32>(World.GetNetMode()),
 		GridWidth,
 		GridRows,
