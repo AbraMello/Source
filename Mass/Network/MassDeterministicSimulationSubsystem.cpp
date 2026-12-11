@@ -6,6 +6,30 @@
 
 namespace
 {
+	constexpr int32 HordeSeparationRadiusMM = 750;
+	constexpr int32 HordeSpatialCellSizeMM = 1000;
+	constexpr int32 HordePlayerStopRadiusMM = 1000;
+
+	using FHordeSpatialGrid = TMap<FIntPoint, TArray<int32>>;
+
+	FIntPoint GetHordeSpatialCell(const FIntVector& Position)
+	{
+		return FIntPoint(
+			FMath::FloorToInt(static_cast<double>(Position.X) / HordeSpatialCellSizeMM),
+			FMath::FloorToInt(static_cast<double>(Position.Y) / HordeSpatialCellSizeMM));
+	}
+
+	void BuildHordeSpatialGrid(
+		const TArray<FIntVector>& Positions,
+		FHordeSpatialGrid& OutGrid)
+	{
+		OutGrid.Reset();
+		for (int32 Index = 0; Index < Positions.Num(); ++Index)
+		{
+			OutGrid.FindOrAdd(GetHordeSpatialCell(Positions[Index])).Add(Index);
+		}
+	}
+
 	uint64 IntegerSquareRoot(uint64 Value)
 	{
 		uint64 Result = 0;
@@ -233,40 +257,227 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		}
 
 		const int32 EnemyIndex = FindEnemyIndex(Command.NetworkID);
-		if (EnemyIndex != INDEX_NONE)
+		if (Command.NetworkID == 0)
+		{
+			// NetworkID zero is a deterministic broadcast target update for the horde.
+			for (FMassDeterministicEnemyState& Enemy : Enemies)
+			{
+				Enemy.TargetMM = Command.TargetMM;
+			}
+		}
+		else if (EnemyIndex != INDEX_NONE)
 		{
 			Enemies[EnemyIndex].TargetMM = Command.TargetMM;
 		}
 		PendingCommands.RemoveAt(CommandIndex, 1, EAllowShrinking::No);
 	}
 
-	for (FMassDeterministicEnemyState& Enemy : Enemies)
+	// Build a deterministic 2D spatial hash. Each agent only inspects its
+	// neighboring cells instead of comparing against all 9,950 other agents.
+	TArray<FIntVector> CurrentPositions;
+	TArray<FIntVector> NextPositions;
+	CurrentPositions.Reserve(Enemies.Num());
+	NextPositions.Reserve(Enemies.Num());
+	for (const FMassDeterministicEnemyState& Enemy : Enemies)
 	{
-		if (Enemy.SpeedMMPerSecond <= 0) continue;
+		CurrentPositions.Add(Enemy.PositionMM);
+		NextPositions.Add(Enemy.PositionMM);
+	}
 
-		const int64 DeltaX = static_cast<int64>(Enemy.TargetMM.X) - Enemy.PositionMM.X;
-		const int64 DeltaY = static_cast<int64>(Enemy.TargetMM.Y) - Enemy.PositionMM.Y;
-		const int64 DeltaZ = static_cast<int64>(Enemy.TargetMM.Z) - Enemy.PositionMM.Z;
-		const uint64 DistanceSquared =
-			static_cast<uint64>(DeltaX * DeltaX) +
-			static_cast<uint64>(DeltaY * DeltaY) +
-			static_cast<uint64>(DeltaZ * DeltaZ);
+	FHordeSpatialGrid SpatialGrid;
+	BuildHordeSpatialGrid(CurrentPositions, SpatialGrid);
 
-		if (DistanceSquared == 0) continue;
-		const uint64 Distance = IntegerSquareRoot(DistanceSquared);
-		if (Distance == 0) continue;
+	const int64 SeparationRadiusSquared =
+		static_cast<int64>(HordeSeparationRadiusMM) * HordeSeparationRadiusMM;
+	const int64 PlayerStopRadiusSquared =
+		static_cast<int64>(HordePlayerStopRadiusMM) * HordePlayerStopRadiusMM;
 
-		const int64 StepMM = Enemy.SpeedMMPerSecond / SimulationRate;
-		if (StepMM <= 0) continue;
-		if (Distance <= static_cast<uint64>(StepMM))
+	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
+	{
+		const FMassDeterministicEnemyState& Enemy = Enemies[Index];
+		if (Enemy.SpeedMMPerSecond <= 0)
 		{
-			Enemy.PositionMM = Enemy.TargetMM;
 			continue;
 		}
 
-		Enemy.PositionMM.X += static_cast<int32>((DeltaX * StepMM) / static_cast<int64>(Distance));
-		Enemy.PositionMM.Y += static_cast<int32>((DeltaY * StepMM) / static_cast<int64>(Distance));
-		Enemy.PositionMM.Z += static_cast<int32>((DeltaZ * StepMM) / static_cast<int64>(Distance));
+		const FIntVector& Position = CurrentPositions[Index];
+		const int64 TargetDeltaX = static_cast<int64>(Enemy.TargetMM.X) - Position.X;
+		const int64 TargetDeltaY = static_cast<int64>(Enemy.TargetMM.Y) - Position.Y;
+		const uint64 TargetDistanceSquared =
+			static_cast<uint64>(TargetDeltaX * TargetDeltaX) +
+			static_cast<uint64>(TargetDeltaY * TargetDeltaY);
+		const uint64 TargetDistance = IntegerSquareRoot(TargetDistanceSquared);
+
+		int64 DesiredX = 0;
+		int64 DesiredY = 0;
+		if (TargetDistanceSquared > static_cast<uint64>(PlayerStopRadiusSquared) &&
+			TargetDistance > 0)
+		{
+			DesiredX = (TargetDeltaX * 1000) / static_cast<int64>(TargetDistance);
+			DesiredY = (TargetDeltaY * 1000) / static_cast<int64>(TargetDistance);
+		}
+
+		// Separation steers away from nearby agents. A stronger weight makes
+		// avoiding a close neighbor more important than moving directly forward.
+		int64 SeparationX = 0;
+		int64 SeparationY = 0;
+		const FIntPoint Cell = GetHordeSpatialCell(Position);
+		for (int32 CellY = -1; CellY <= 1; ++CellY)
+		{
+			for (int32 CellX = -1; CellX <= 1; ++CellX)
+			{
+				const TArray<int32>* Neighbors =
+					SpatialGrid.Find(FIntPoint(Cell.X + CellX, Cell.Y + CellY));
+				if (!Neighbors)
+				{
+					continue;
+				}
+
+				for (const int32 OtherIndex : *Neighbors)
+				{
+					if (OtherIndex == Index)
+					{
+						continue;
+					}
+
+					const FIntVector& OtherPosition = CurrentPositions[OtherIndex];
+					const int64 AwayX = static_cast<int64>(Position.X) - OtherPosition.X;
+					const int64 AwayY = static_cast<int64>(Position.Y) - OtherPosition.Y;
+					const int64 DistanceSquared = AwayX * AwayX + AwayY * AwayY;
+					if (DistanceSquared >= SeparationRadiusSquared)
+					{
+						continue;
+					}
+
+					if (DistanceSquared == 0)
+					{
+						// Stable opposite directions for entities at exactly the same point.
+						const uint32 PairHash = Enemy.NetworkID ^
+							(Enemies[OtherIndex].NetworkID * 2654435761u);
+						const int32 Sign = Enemy.NetworkID < Enemies[OtherIndex].NetworkID ? 1 : -1;
+						if ((PairHash & 1u) == 0)
+						{
+							SeparationX += Sign * 750;
+						}
+						else
+						{
+							SeparationY += Sign * 750;
+						}
+						continue;
+					}
+
+					const uint64 Distance = IntegerSquareRoot(
+						static_cast<uint64>(DistanceSquared));
+					if (Distance == 0)
+					{
+						continue;
+					}
+
+					const int64 Overlap = HordeSeparationRadiusMM -
+						static_cast<int64>(Distance);
+					SeparationX += (AwayX * Overlap) / static_cast<int64>(Distance);
+					SeparationY += (AwayY * Overlap) / static_cast<int64>(Distance);
+				}
+			}
+		}
+
+		DesiredX += SeparationX * 3;
+		DesiredY += SeparationY * 3;
+		const uint64 DesiredLengthSquared =
+			static_cast<uint64>(DesiredX * DesiredX) +
+			static_cast<uint64>(DesiredY * DesiredY);
+		if (DesiredLengthSquared == 0)
+		{
+			continue;
+		}
+
+		const uint64 DesiredLength = IntegerSquareRoot(DesiredLengthSquared);
+		if (DesiredLength == 0)
+		{
+			continue;
+		}
+
+		const int64 StepMM = FMath::Max(1, Enemy.SpeedMMPerSecond / SimulationRate);
+		NextPositions[Index].X += static_cast<int32>(
+			(DesiredX * StepMM) / static_cast<int64>(DesiredLength));
+		NextPositions[Index].Y += static_cast<int32>(
+			(DesiredY * StepMM) / static_cast<int64>(DesiredLength));
+	}
+
+	// Resolve any remaining overlaps after steering. Two stable passes are
+	// inexpensive with the spatial hash and prevent agents crossing through one another.
+	for (int32 Pass = 0; Pass < 2; ++Pass)
+	{
+		BuildHordeSpatialGrid(NextPositions, SpatialGrid);
+		for (int32 Index = 0; Index < NextPositions.Num(); ++Index)
+		{
+			const FIntPoint Cell = GetHordeSpatialCell(NextPositions[Index]);
+			for (int32 CellY = -1; CellY <= 1; ++CellY)
+			{
+				for (int32 CellX = -1; CellX <= 1; ++CellX)
+				{
+					const TArray<int32>* Neighbors =
+						SpatialGrid.Find(FIntPoint(Cell.X + CellX, Cell.Y + CellY));
+					if (!Neighbors)
+					{
+						continue;
+					}
+
+					for (const int32 OtherIndex : *Neighbors)
+					{
+						if (OtherIndex <= Index)
+						{
+							continue;
+						}
+
+						const int64 DeltaX = static_cast<int64>(NextPositions[Index].X) -
+							NextPositions[OtherIndex].X;
+						const int64 DeltaY = static_cast<int64>(NextPositions[Index].Y) -
+							NextPositions[OtherIndex].Y;
+						const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+						if (DistanceSquared >= SeparationRadiusSquared)
+						{
+							continue;
+						}
+
+						if (DistanceSquared == 0)
+						{
+							const uint32 PairHash = Enemies[Index].NetworkID ^
+								(Enemies[OtherIndex].NetworkID * 2654435761u);
+							const int32 Sign = (PairHash & 1u) == 0 ? 1 : -1;
+							NextPositions[Index].X += Sign * 375;
+							NextPositions[OtherIndex].X -= Sign * 375;
+							continue;
+						}
+
+						const uint64 Distance = IntegerSquareRoot(
+							static_cast<uint64>(DistanceSquared));
+						if (Distance == 0)
+						{
+							continue;
+						}
+
+						const int64 Overlap = HordeSeparationRadiusMM -
+							static_cast<int64>(Distance);
+						const int64 FirstCorrection = (Overlap + 1) / 2;
+						const int64 SecondCorrection = Overlap / 2;
+						NextPositions[Index].X += static_cast<int32>(
+							(DeltaX * FirstCorrection) / static_cast<int64>(Distance));
+						NextPositions[Index].Y += static_cast<int32>(
+							(DeltaY * FirstCorrection) / static_cast<int64>(Distance));
+						NextPositions[OtherIndex].X -= static_cast<int32>(
+							(DeltaX * SecondCorrection) / static_cast<int64>(Distance));
+						NextPositions[OtherIndex].Y -= static_cast<int32>(
+							(DeltaY * SecondCorrection) / static_cast<int64>(Distance));
+					}
+				}
+			}
+		}
+	}
+
+	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
+	{
+		Enemies[Index].PositionMM = NextPositions[Index];
 	}
 	++SimulationTick;
 	RecordChecksumHistory();
@@ -288,7 +499,7 @@ void UMassDeterministicSimulationSubsystem::SetCommandSequenceWatermark(
 void UMassDeterministicSimulationSubsystem::EnqueueTargetCommand(
 	const FMassDeterministicTargetCommand& Command)
 {
-	if (Command.NetworkID == 0 || Command.Sequence == 0 ||
+	if (Command.Sequence == 0 ||
 		Command.ExecuteTick <= static_cast<int64>(SimulationTick))
 	{
 		return;
