@@ -69,7 +69,8 @@ void UMassDeterministicEnemySpawnSubsystem::SpawnDistantEnemies(UWorld& World)
 
 		const FTransform SpawnTransform(FRotator::ZeroRotator, SpawnLocation, FVector::OneVector);
 
-		Builder.Add<FTransformFragment>(SpawnTransform);
+		FTransformFragment& TransformFragment = Builder.GetOrCreate<FTransformFragment>();
+		TransformFragment.GetMutableTransform() = SpawnTransform;
 
 		FMassDeterministicEnemyFragment& Enemy =
 			Builder.GetOrCreate<FMassDeterministicEnemyFragment>();
