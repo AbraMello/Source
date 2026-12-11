@@ -264,6 +264,7 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		Enemy.PositionMM.Z += static_cast<int32>((DeltaZ * StepMM) / static_cast<int64>(Distance));
 	}
 	++SimulationTick;
+	RecordChecksumHistory();
 }
 
 void UMassDeterministicSimulationSubsystem::SetAuthoritativeTick(int64 NewAuthoritativeTick)
@@ -350,17 +351,44 @@ bool UMassDeterministicSimulationSubsystem::ApplyInitialSnapshot(
 		}
 	}
 	PendingCommands.Reset();
+	RecentChecksums.Reset();
+	RecentChecksumTicks.Reset();
 	SimulationTick = SnapshotTick;
 	AuthoritativeTick = SnapshotTick;
 	AccumulatedTimeSeconds = 0.0;
 	bUseAuthoritativeClock = true;
 	bWaitingForInitialSnapshot = false;
+	RecordChecksumHistory();
 	return true;
 }
 
 void UMassDeterministicSimulationSubsystem::CopyState(TArray<FMassDeterministicEnemyState>& OutSnapshot) const
 {
 	OutSnapshot = Enemies;
+}
+
+bool UMassDeterministicSimulationSubsystem::GetStateChecksumAtTick(
+	uint64 Tick, uint64& OutChecksum) const
+{
+	if (const uint64* FoundChecksum = RecentChecksums.Find(Tick))
+	{
+		OutChecksum = *FoundChecksum;
+		return true;
+	}
+	return false;
+}
+
+void UMassDeterministicSimulationSubsystem::RecordChecksumHistory()
+{
+	RecentChecksums.Add(SimulationTick, GetStateChecksum());
+	RecentChecksumTicks.Add(SimulationTick);
+	constexpr int32 MaxChecksumHistory = 64;
+	while (RecentChecksumTicks.Num() > MaxChecksumHistory)
+	{
+		const uint64 OldestTick = RecentChecksumTicks[0];
+		RecentChecksumTicks.RemoveAt(0, 1, EAllowShrinking::No);
+		RecentChecksums.Remove(OldestTick);
+	}
 }
 
 uint64 UMassDeterministicSimulationSubsystem::GetStateChecksum() const
