@@ -62,6 +62,7 @@ public:
 	uint32 AllocateNetworkID();
 	bool RegisterEnemy(uint32 NetworkID, const FIntVector& InitialPositionMM, const FIntVector& TargetMM, int32 SpeedMMPerSecond);
 	void RegisterEnemies(const TArray<FMassDeterministicEnemyState>& NewEnemies);
+	/** NetworkID zero applies the target to every horde entity at the command's execute tick. */
 	bool SetEnemyTarget(uint32 NetworkID, const FIntVector& NewTargetMM);
 	bool UnregisterEnemy(uint32 NetworkID);
 	bool GetEnemyPosition(uint32 NetworkID, FIntVector& OutPositionMM) const;
