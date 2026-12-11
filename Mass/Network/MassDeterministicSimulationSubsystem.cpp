@@ -262,24 +262,14 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		const int32 EnemyIndex = FindEnemyIndex(Command.NetworkID);
 		if (Command.NetworkID == 0)
 		{
-			// Each enemy deterministically chooses the nearer replicated player target.
-			for (FMassDeterministicEnemyState& Enemy : Enemies)
+			// Keep both replicated player positions. Enemies use both positions
+			// for avoidance; neither player is ever selected as a movement target.
+			PrimaryPlayerPositionMM = Command.TargetMM;
+			bHasPrimaryPlayerPosition = true;
+			bHasSecondaryPlayerPosition = Command.bUseSecondaryTarget;
+			if (Command.bUseSecondaryTarget)
 			{
-				if (Command.bUseSecondaryTarget)
-				{
-					const int64 PrimaryX = static_cast<int64>(Command.TargetMM.X) - Enemy.PositionMM.X;
-					const int64 PrimaryY = static_cast<int64>(Command.TargetMM.Y) - Enemy.PositionMM.Y;
-					const int64 SecondaryX = static_cast<int64>(Command.SecondaryTargetMM.X) - Enemy.PositionMM.X;
-					const int64 SecondaryY = static_cast<int64>(Command.SecondaryTargetMM.Y) - Enemy.PositionMM.Y;
-					const int64 PrimaryDistance = PrimaryX * PrimaryX + PrimaryY * PrimaryY;
-					const int64 SecondaryDistance = SecondaryX * SecondaryX + SecondaryY * SecondaryY;
-					Enemy.TargetMM = SecondaryDistance < PrimaryDistance
-						? Command.SecondaryTargetMM : Command.TargetMM;
-				}
-				else
-				{
-					Enemy.TargetMM = Command.TargetMM;
-				}
+				SecondaryPlayerPositionMM = Command.SecondaryTargetMM;
 			}
 		}
 		else if (EnemyIndex != INDEX_NONE)
@@ -314,8 +304,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 	const int64 PlayerExclusionRadiusSquared =
 		static_cast<int64>(HordePlayerExclusionRadiusMM) * HordePlayerExclusionRadiusMM;
 
-	// Deterministic Boids: seek, separation, alignment and cohesion. All
-	// calculations use integer millimeters and stable NetworkID iteration order.
+	// Deterministic Boids: player avoidance, separation, alignment and cohesion.
+	// All calculations use integer millimeters and stable NetworkID iteration order.
 	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
 	{
 		FMassDeterministicEnemyState& Enemy = Enemies[Index];
@@ -326,17 +316,64 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		}
 
 		const FIntVector Position = CurrentPositions[Index];
-		const int64 TargetDeltaX = static_cast<int64>(Enemy.TargetMM.X) - Position.X;
-		const int64 TargetDeltaY = static_cast<int64>(Enemy.TargetMM.Y) - Position.Y;
-		const int64 TargetDistanceSquared = TargetDeltaX * TargetDeltaX + TargetDeltaY * TargetDeltaY;
-		const uint64 TargetDistance = IntegerSquareRoot(static_cast<uint64>(TargetDistanceSquared));
 
-		int64 SeekX = 0;
-		int64 SeekY = 0;
-		if (TargetDistanceSquared > PlayerExclusionRadiusSquared && TargetDistance > 0)
+		// Player avoidance is continuous and considers both players. The
+		// closest player provides a stable escape direction if the two
+		// repulsion vectors happen to cancel each other out.
+		int64 AvoidanceX = 0;
+		int64 AvoidanceY = 0;
+		int64 ClosestPlayerDeltaX = 0;
+		int64 ClosestPlayerDeltaY = 0;
+		int64 ClosestPlayerDistanceSquared = MAX_int64;
+		if (bHasPrimaryPlayerPosition)
 		{
-			SeekX = (TargetDeltaX * 1000) / static_cast<int64>(TargetDistance);
-			SeekY = (TargetDeltaY * 1000) / static_cast<int64>(TargetDistance);
+			const int64 DeltaX = static_cast<int64>(Position.X) - PrimaryPlayerPositionMM.X;
+			const int64 DeltaY = static_cast<int64>(Position.Y) - PrimaryPlayerPositionMM.Y;
+			const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+			const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
+			if (Distance > 0)
+			{
+				AvoidanceX += (DeltaX * 1000) / static_cast<int64>(Distance);
+				AvoidanceY += (DeltaY * 1000) / static_cast<int64>(Distance);
+			}
+			if (DistanceSquared < ClosestPlayerDistanceSquared)
+			{
+				ClosestPlayerDistanceSquared = DistanceSquared;
+				ClosestPlayerDeltaX = DeltaX;
+				ClosestPlayerDeltaY = DeltaY;
+			}
+		}
+		if (bHasSecondaryPlayerPosition)
+		{
+			const int64 DeltaX = static_cast<int64>(Position.X) - SecondaryPlayerPositionMM.X;
+			const int64 DeltaY = static_cast<int64>(Position.Y) - SecondaryPlayerPositionMM.Y;
+			const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+			const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
+			if (Distance > 0)
+			{
+				AvoidanceX += (DeltaX * 1000) / static_cast<int64>(Distance);
+				AvoidanceY += (DeltaY * 1000) / static_cast<int64>(Distance);
+			}
+			if (DistanceSquared < ClosestPlayerDistanceSquared)
+			{
+				ClosestPlayerDistanceSquared = DistanceSquared;
+				ClosestPlayerDeltaX = DeltaX;
+				ClosestPlayerDeltaY = DeltaY;
+			}
+		}
+		if (AvoidanceX == 0 && AvoidanceY == 0 && ClosestPlayerDistanceSquared != MAX_int64)
+		{
+			const uint64 ClosestDistance = IntegerSquareRoot(
+				static_cast<uint64>(ClosestPlayerDistanceSquared));
+			if (ClosestDistance > 0)
+			{
+				AvoidanceX = (ClosestPlayerDeltaX * 1000) / static_cast<int64>(ClosestDistance);
+				AvoidanceY = (ClosestPlayerDeltaY * 1000) / static_cast<int64>(ClosestDistance);
+			}
+			else
+			{
+				AvoidanceX = (Enemy.NetworkID & 1u) == 0 ? 1000 : -1000;
+			}
 		}
 
 		int64 SeparationX = 0;
@@ -425,10 +462,10 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			}
 		}
 
-		// Weights: separation dominates close contacts; seek keeps the flock
-		// progressing toward its selected player while cohesion/alignment shape flow.
-		int64 SteeringX = SeekX * 3 + SeparationX * 5 + AlignmentX + CohesionX;
-		int64 SteeringY = SeekY * 3 + SeparationY * 5 + AlignmentY + CohesionY;
+		// Player avoidance and close-contact separation dominate; alignment and
+		// cohesion keep the horde moving as a coordinated crowd.
+		int64 SteeringX = AvoidanceX * 3 + SeparationX * 5 + AlignmentX + CohesionX;
+		int64 SteeringY = AvoidanceY * 3 + SeparationY * 5 + AlignmentY + CohesionY;
 		const uint64 SteeringLength = IntegerSquareRoot(
 			static_cast<uint64>(SteeringX * SteeringX + SteeringY * SteeringY));
 		if (SteeringLength == 0)
@@ -466,25 +503,40 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		int64 ProposedX = static_cast<int64>(Position.X) + StepX;
 		int64 ProposedY = static_cast<int64>(Position.Y) + StepY;
 
-		// Enforce the 20m exclusion radius around the selected player target.
-		const int64 FromTargetX = ProposedX - Enemy.TargetMM.X;
-		const int64 FromTargetY = ProposedY - Enemy.TargetMM.Y;
-		const int64 FromTargetSquared = FromTargetX * FromTargetX + FromTargetY * FromTargetY;
-		if (FromTargetSquared < PlayerExclusionRadiusSquared)
+		// Final safety boundary around BOTH players. This prevents a player
+		// from walking into the horde's 5m exclusion area between steering ticks.
+		auto EnforcePlayerExclusion = [&](const FIntVector& PlayerPosition)
 		{
-			const uint64 FromTargetLength = IntegerSquareRoot(static_cast<uint64>(FromTargetSquared));
-			if (FromTargetLength > 0)
+			const int64 DeltaX = ProposedX - PlayerPosition.X;
+			const int64 DeltaY = ProposedY - PlayerPosition.Y;
+			const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+			if (DistanceSquared >= PlayerExclusionRadiusSquared)
 			{
-				ProposedX = Enemy.TargetMM.X +
-					(FromTargetX * HordePlayerExclusionRadiusMM) / static_cast<int64>(FromTargetLength);
-				ProposedY = Enemy.TargetMM.Y +
-					(FromTargetY * HordePlayerExclusionRadiusMM) / static_cast<int64>(FromTargetLength);
+				return;
+			}
+			const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
+			if (Distance > 0)
+			{
+				ProposedX = static_cast<int64>(PlayerPosition.X) +
+					(DeltaX * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance);
+				ProposedY = static_cast<int64>(PlayerPosition.Y) +
+					(DeltaY * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance);
 			}
 			else
 			{
-				ProposedX = static_cast<int64>(Enemy.TargetMM.X) + HordePlayerExclusionRadiusMM;
-				ProposedY = Enemy.TargetMM.Y;
+				const int64 Direction = (Enemy.NetworkID & 1u) == 0 ? 1 : -1;
+				ProposedX = static_cast<int64>(PlayerPosition.X) +
+					Direction * HordePlayerExclusionRadiusMM;
+				ProposedY = PlayerPosition.Y;
 			}
+		};
+		if (bHasPrimaryPlayerPosition)
+		{
+			EnforcePlayerExclusion(PrimaryPlayerPositionMM);
+		}
+		if (bHasSecondaryPlayerPosition)
+		{
+			EnforcePlayerExclusion(SecondaryPlayerPositionMM);
 		}
 		NextPositions[Index].X = static_cast<int32>(ProposedX);
 		NextPositions[Index].Y = static_cast<int32>(ProposedY);
