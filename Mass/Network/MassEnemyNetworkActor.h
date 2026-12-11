@@ -150,7 +150,9 @@ private:
 	int32 ServerSnapshotGeneration = 0;
 	int32 NextServerChunkIndex = 0;
 	double SnapshotStartDelaySeconds = 0.0;
+	double SnapshotPostSendDelaySeconds = 0.0;
 	uint32 NextCommandSequence = 0;
+	bool bInitialSnapshotTransferActive = false;
 	uint32 LastReceivedCommandSequence = 0;
 	bool bMovementTestStarted = false;
 	TArray<FMassDeterministicEnemyState> ServerSnapshotStates;
