@@ -276,7 +276,8 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 	}
 }
 
-void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector& NewTargetMM)
+void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector& NewTargetMM,
+	const FIntVector& SecondaryTargetMM, bool bUseSecondaryTarget)
 {
 	// NetworkID zero is reserved for a broadcast target update to the entire horde.
 	if (!HasAuthority() || NetworkID < 0)
@@ -307,6 +308,8 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 	ServerCommandSequence = NextCommandSequence;
 	Command.NetworkID = static_cast<uint32>(NetworkID);
 	Command.TargetMM = NewTargetMM;
+	Command.SecondaryTargetMM = SecondaryTargetMM;
+	Command.bUseSecondaryTarget = bUseSecondaryTarget;
 
 	FMassDeterministicTargetCommandItem& Item = TargetCommands.Items.AddDefaulted_GetRef();
 	Item.Command = Command;
@@ -349,27 +352,32 @@ void AMassEnemyNetworkActor::UpdateHordeTarget(float DeltaSeconds)
 		return;
 	}
 
-	APawn* TargetPawn = nullptr;
+	TArray<FVector> PlayerLocations;
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
 		APlayerController* PlayerController = It->Get();
-		if (PlayerController && PlayerController->GetPawn())
+		APawn* PlayerPawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+		if (PlayerPawn)
 		{
-			TargetPawn = PlayerController->GetPawn();
-			break;
+			PlayerLocations.Add(PlayerPawn->GetActorLocation());
 		}
 	}
-
-	if (!TargetPawn)
+	if (PlayerLocations.IsEmpty())
 	{
 		return;
 	}
 
-	// The horde moves on the ground plane; player capsule height is not a movement target.
-	const FVector PlayerLocation = TargetPawn->GetActorLocation();
+	// Stable controller iteration order; each enemy chooses the nearer of the two players.
+	const FVector& PrimaryLocation = PlayerLocations[0];
 	const FIntVector NewTargetMM(
-		FMath::RoundToInt(PlayerLocation.X * 10.0),
-		FMath::RoundToInt(PlayerLocation.Y * 10.0),
+		FMath::RoundToInt(PrimaryLocation.X * 10.0),
+		FMath::RoundToInt(PrimaryLocation.Y * 10.0),
+		0);
+	const bool bUseSecondaryTarget = PlayerLocations.Num() > 1;
+	const FVector& SecondaryLocation = bUseSecondaryTarget ? PlayerLocations[1] : PrimaryLocation;
+	const FIntVector SecondaryTargetMM(
+		FMath::RoundToInt(SecondaryLocation.X * 10.0),
+		FMath::RoundToInt(SecondaryLocation.Y * 10.0),
 		0);
 
 	if (LastQueuedHordeTargetMM.X != MAX_int32)
@@ -382,7 +390,7 @@ void AMassEnemyNetworkActor::UpdateHordeTarget(float DeltaSeconds)
 		}
 	}
 
-	QueueTargetChange(0, NewTargetMM);
+	QueueTargetChange(0, NewTargetMM, SecondaryTargetMM, bUseSecondaryTarget);
 	LastQueuedHordeTargetMM = NewTargetMM;
 }
 
