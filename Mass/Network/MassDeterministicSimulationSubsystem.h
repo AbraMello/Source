@@ -68,6 +68,8 @@ public:
 	bool FindNetworkIDForSpawnKey(const FIntVector& SpawnPositionMM, const TSet<uint32>& ClaimedIDs, uint32& OutNetworkID) const;
 
 	void SimulateOneTick();
+	void SetSimulationPaused(bool bPaused) { bSimulationPaused = bPaused; }
+	bool IsSimulationPaused() const { return bSimulationPaused; }
 	void SetAuthoritativeTick(int64 NewAuthoritativeTick);
 	void SetCommandSequenceWatermark(uint32 ReceivedSequence, uint32 RequiredSequence);
 	void EnqueueTargetCommand(const FMassDeterministicTargetCommand& Command);
@@ -100,4 +102,5 @@ private:
 	uint32 NextNetworkID = 1;
 	bool bUseAuthoritativeClock = false;
 	bool bWaitingForInitialSnapshot = false;
+	bool bSimulationPaused = false;
 };
