@@ -498,7 +498,7 @@ void AMassEnemyNetworkActor::CheckLocalStateAgainstServer()
 			}
 			else
 			{
-				UE_LOG(LogTemp, Verbose,
+				UE_LOG(LogTemp, Display,
 					TEXT("MASS LOCKSTEP CHECKSUM OK: Tick=%lld Checksum=%lld"),
 					ServerChecksumTick,
 					ServerStateChecksum);
