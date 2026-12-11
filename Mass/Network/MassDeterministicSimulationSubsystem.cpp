@@ -301,8 +301,6 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		static_cast<int64>(HordeSeparationRadiusMM) * HordeSeparationRadiusMM;
 	const int64 NeighborRadiusSquared =
 		static_cast<int64>(HordeBoidsNeighborRadiusMM) * HordeBoidsNeighborRadiusMM;
-	const int64 PlayerExclusionRadiusSquared =
-		static_cast<int64>(HordePlayerExclusionRadiusMM) * HordePlayerExclusionRadiusMM;
 
 	// Deterministic Boids: player avoidance, separation, alignment and cohesion.
 	// All calculations use integer millimeters and stable NetworkID iteration order.
