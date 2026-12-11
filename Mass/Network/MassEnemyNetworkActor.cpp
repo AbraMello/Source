@@ -184,7 +184,10 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 		return;
 	}
 
-	UpdateHordeTarget(DeltaSeconds);
+	if (!bInitialSnapshotTransferActive)
+	{
+		UpdateHordeTarget(DeltaSeconds);
+	}
 	ChecksumAccumulatorSeconds += static_cast<double>(DeltaSeconds);
 
 	// The simulation subsystem owns the server clock. Publishing an independent
@@ -244,6 +247,31 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 		{
 			SnapshotSendAccumulatorSeconds -= SnapshotChunkIntervalSeconds;
 			SendNextSnapshotChunk();
+		}
+	}
+
+	// Keep the authoritative simulation at the snapshot tick until every chunk
+	// has been sent, then allow clients time to assemble and apply the snapshot.
+	if (bInitialSnapshotTransferActive &&
+		NextServerChunkIndex >= (ServerSnapshotStates.Num() + SnapshotChunkSize - 1) / SnapshotChunkSize)
+	{
+		SnapshotPostSendDelaySeconds -= static_cast<double>(DeltaSeconds);
+		if (SnapshotPostSendDelaySeconds <= 0.0)
+		{
+			if (UWorld* World = GetWorld())
+			{
+				if (UMassDeterministicSimulationSubsystem* Simulation =
+					World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
+				{
+					Simulation->SetSimulationPaused(false);
+				}
+			}
+
+			bInitialSnapshotTransferActive = false;
+			ForceNetUpdate();
+			UE_LOG(LogTemp, Display,
+				TEXT("MASS LOCKSTEP INITIAL SNAPSHOT TRANSFER COMPLETE: Simulation resumed at Tick=%lld"),
+				ServerSimulationTick);
 		}
 	}
 }
@@ -478,6 +506,13 @@ void AMassEnemyNetworkActor::RefreshInitialSnapshot()
 
 	ServerSnapshotStates = MoveTemp(States);
 	++ServerSnapshotGeneration;
+
+	// Do not let the server advance beyond the snapshot while reliable chunks
+	// are in flight. Otherwise clients can receive an old tick-zero snapshot
+	// after the server has already executed movement commands.
+	bInitialSnapshotTransferActive = true;
+	SnapshotPostSendDelaySeconds = 2.0;
+	Simulation->SetSimulationPaused(true);
 	if (ServerSnapshotGeneration <= 0)
 	{
 		ServerSnapshotGeneration = 1;
