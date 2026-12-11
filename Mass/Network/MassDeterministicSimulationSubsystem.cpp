@@ -9,7 +9,7 @@ namespace
 	constexpr int32 HordeSeparationRadiusMM = 1200;
 	constexpr int32 HordeBoidsNeighborRadiusMM = 5000;
 	constexpr int32 HordeSpatialCellSizeMM = 5000;
-	constexpr int32 HordePlayerExclusionRadiusMM = 20000;
+	constexpr int32 HordePlayerExclusionRadiusMM = 5000;
 
 	using FHordeSpatialGrid = TMap<FIntPoint, TArray<int32>>;
 
