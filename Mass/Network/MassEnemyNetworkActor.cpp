@@ -4,6 +4,8 @@
 
 #include "MassDeterministicSimulationSubsystem.h"
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
@@ -182,6 +184,7 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 		return;
 	}
 
+	UpdateHordeTarget(DeltaSeconds);
 	ChecksumAccumulatorSeconds += static_cast<double>(DeltaSeconds);
 
 	// The simulation subsystem owns the server clock. Publishing an independent
@@ -247,7 +250,8 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 
 void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector& NewTargetMM)
 {
-	if (!HasAuthority() || NetworkID <= 0)
+	// NetworkID zero is reserved for a broadcast target update to the entire horde.
+	if (!HasAuthority() || NetworkID < 0)
 	{
 		return;
 	}
@@ -270,7 +274,8 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 
 	FMassDeterministicTargetCommand Command;
 	// Leave a one-second lead so every client can receive the reliable command before execution.
-	Command.ExecuteTick = static_cast<int64>(CurrentSimulationTick + 20);
+	Command.ExecuteTick = static_cast<int64>(
+		CurrentSimulationTick + (NetworkID == 0 ? 4 : 20));
 	Command.Sequence = NextCommandSequence;
 	ServerCommandSequence = NextCommandSequence;
 	Command.NetworkID = static_cast<uint32>(NetworkID);
@@ -286,6 +291,63 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 	}
 
 	ForceNetUpdate();
+}
+
+void AMassEnemyNetworkActor::UpdateHordeTarget(float DeltaSeconds)
+{
+	if (!HasAuthority() || DeltaSeconds <= 0.0f)
+	{
+		return;
+	}
+
+	HordeTargetAccumulatorSeconds += static_cast<double>(DeltaSeconds);
+	if (HordeTargetAccumulatorSeconds < 0.25)
+	{
+		return;
+	}
+	HordeTargetAccumulatorSeconds = 0.0;
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	APawn* TargetPawn = nullptr;
+	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* PlayerController = It->Get();
+		if (PlayerController && PlayerController->GetPawn())
+		{
+			TargetPawn = PlayerController->GetPawn();
+			break;
+		}
+	}
+
+	if (!TargetPawn)
+	{
+		return;
+	}
+
+	// The horde moves on the ground plane; player capsule height is not a movement target.
+	const FVector PlayerLocation = TargetPawn->GetActorLocation();
+	const FIntVector NewTargetMM(
+		FMath::RoundToInt(PlayerLocation.X * 10.0),
+		FMath::RoundToInt(PlayerLocation.Y * 10.0),
+		0);
+
+	if (LastQueuedHordeTargetMM.X != MAX_int32)
+	{
+		const int64 DeltaX = static_cast<int64>(NewTargetMM.X) - LastQueuedHordeTargetMM.X;
+		const int64 DeltaY = static_cast<int64>(NewTargetMM.Y) - LastQueuedHordeTargetMM.Y;
+		if (DeltaX * DeltaX + DeltaY * DeltaY < 250 * 250)
+		{
+			return;
+		}
+	}
+
+	QueueTargetChange(0, NewTargetMM);
+	LastQueuedHordeTargetMM = NewTargetMM;
 }
 
 void AMassEnemyNetworkActor::StartMovementTest()
