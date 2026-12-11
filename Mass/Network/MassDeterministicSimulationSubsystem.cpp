@@ -644,19 +644,51 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			(DeltaY * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance));
 	};
 
+	auto RemoveInwardVelocityAtPlayer = [](FIntVector& Velocity, const FIntVector& EnemyPosition,
+		const FIntVector& PlayerPosition)
+	{
+		const int64 DeltaX = static_cast<int64>(EnemyPosition.X) - PlayerPosition.X;
+		const int64 DeltaY = static_cast<int64>(EnemyPosition.Y) - PlayerPosition.Y;
+		const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+		if (DistanceSquared == 0)
+		{
+			Velocity.X = 0;
+			Velocity.Y = 0;
+			return;
+		}
+
+		const int64 RadialVelocity =
+			static_cast<int64>(Velocity.X) * DeltaX + static_cast<int64>(Velocity.Y) * DeltaY;
+		if (RadialVelocity < 0)
+		{
+			Velocity.X -= static_cast<int32>((RadialVelocity * DeltaX) / DistanceSquared);
+			Velocity.Y -= static_cast<int32>((RadialVelocity * DeltaY) / DistanceSquared);
+		}
+	};
+
 	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
 	{
+		FMassDeterministicEnemyState& Enemy = Enemies[Index];
+
+		// Resolve the safety boundary after crowd separation, then also remove
+		// any remaining inward velocity. Correcting position without correcting
+		// velocity makes an enemy push into the boundary again on every tick.
 		if (bHasPrimaryPlayerPosition)
 		{
 			EnforcePlayerSafetyRadius(
-				NextPositions[Index], Enemies[Index].NetworkID, PrimaryPlayerPositionMM);
+				NextPositions[Index], Enemy.NetworkID, PrimaryPlayerPositionMM);
+			RemoveInwardVelocityAtPlayer(
+				Enemy.VelocityMMPerSecond, NextPositions[Index], PrimaryPlayerPositionMM);
 		}
 		if (bHasSecondaryPlayerPosition)
 		{
 			EnforcePlayerSafetyRadius(
-				NextPositions[Index], Enemies[Index].NetworkID, SecondaryPlayerPositionMM);
+				NextPositions[Index], Enemy.NetworkID, SecondaryPlayerPositionMM);
+			RemoveInwardVelocityAtPlayer(
+				Enemy.VelocityMMPerSecond, NextPositions[Index], SecondaryPlayerPositionMM);
 		}
-		Enemies[Index].PositionMM = NextPositions[Index];
+
+		Enemy.PositionMM = NextPositions[Index];
 	}
 	++SimulationTick;
 	RecordChecksumHistory();
