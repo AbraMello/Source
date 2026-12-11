@@ -259,10 +259,24 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		const int32 EnemyIndex = FindEnemyIndex(Command.NetworkID);
 		if (Command.NetworkID == 0)
 		{
-			// NetworkID zero is a deterministic broadcast target update for the horde.
+			// Each enemy deterministically chooses the nearer replicated player target.
 			for (FMassDeterministicEnemyState& Enemy : Enemies)
 			{
-				Enemy.TargetMM = Command.TargetMM;
+				if (Command.bUseSecondaryTarget)
+				{
+					const int64 PrimaryX = static_cast<int64>(Command.TargetMM.X) - Enemy.PositionMM.X;
+					const int64 PrimaryY = static_cast<int64>(Command.TargetMM.Y) - Enemy.PositionMM.Y;
+					const int64 SecondaryX = static_cast<int64>(Command.SecondaryTargetMM.X) - Enemy.PositionMM.X;
+					const int64 SecondaryY = static_cast<int64>(Command.SecondaryTargetMM.Y) - Enemy.PositionMM.Y;
+					const int64 PrimaryDistance = PrimaryX * PrimaryX + PrimaryY * PrimaryY;
+					const int64 SecondaryDistance = SecondaryX * SecondaryX + SecondaryY * SecondaryY;
+					Enemy.TargetMM = SecondaryDistance < PrimaryDistance
+						? Command.SecondaryTargetMM : Command.TargetMM;
+				}
+				else
+				{
+					Enemy.TargetMM = Command.TargetMM;
+				}
 			}
 		}
 		else if (EnemyIndex != INDEX_NONE)
