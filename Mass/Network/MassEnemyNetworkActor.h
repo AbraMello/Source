@@ -91,6 +91,9 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mass|Network")
 	int64 ServerChecksumTick = 0;
 
+	UPROPERTY(ReplicatedUsing = OnRep_ServerSimulationPaused, BlueprintReadOnly, Category = "Mass|Network")
+	bool bServerSimulationPaused = false;
+
 	UPROPERTY(Replicated)
 	FMassDeterministicTargetCommandArray TargetCommands;
 
