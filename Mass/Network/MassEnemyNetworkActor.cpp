@@ -252,6 +252,16 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 		return;
 	}
 
+	UMassDeterministicSimulationSubsystem* Simulation = nullptr;
+	if (UWorld* World = GetWorld())
+	{
+		Simulation = World->GetSubsystem<UMassDeterministicSimulationSubsystem>();
+	}
+
+	const uint64 CurrentSimulationTick = Simulation
+		? Simulation->GetSimulationTick()
+		: static_cast<uint64>(FMath::Max<int64>(0, ServerSimulationTick));
+
 	++NextCommandSequence;
 	if (NextCommandSequence == 0)
 	{
@@ -259,7 +269,7 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 	}
 
 	FMassDeterministicTargetCommand Command;
-	Command.ExecuteTick = static_cast<int64>(FMath::Max<uint64>(Simulation ? Simulation->GetSimulationTick() : static_cast<uint64>(FMath::Max<int64>(0, ServerSimulationTick)), static_cast<uint64>(FMath::Max<int64>(0, ServerSimulationTick))) + 1);
+	Command.ExecuteTick = static_cast<int64>(CurrentSimulationTick + 1);
 	Command.Sequence = NextCommandSequence;
 	ServerCommandSequence = NextCommandSequence;
 	Command.NetworkID = static_cast<uint32>(NetworkID);
@@ -269,13 +279,9 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 	Item.Command = Command;
 	TargetCommands.MarkItemDirty(Item);
 
-	if (UWorld* World = GetWorld())
+	if (Simulation)
 	{
-		if (UMassDeterministicSimulationSubsystem* Simulation =
-			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
-		{
-			Simulation->EnqueueTargetCommand(Command);
-		}
+		Simulation->EnqueueTargetCommand(Command);
 	}
 
 	ForceNetUpdate();
