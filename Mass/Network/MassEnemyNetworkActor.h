@@ -107,6 +107,9 @@ protected:
 	UFUNCTION()
 	void OnRep_ServerStateChecksum();
 
+	UFUNCTION()
+	void OnRep_ServerSimulationPaused();
+
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastReceiveSnapshotChunk(const FMassDeterministicSnapshotChunk& Chunk);
 
@@ -122,6 +125,9 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Mass|Network")
 	void QueueTargetChange(int32 NetworkID, const FIntVector& NewTargetMM);
+
+	UFUNCTION(BlueprintCallable, Category = "Mass|Network")
+	void SetLockstepPaused(bool bPaused);
 
 private:
 	double TickAccumulatorSeconds = 0.0;
