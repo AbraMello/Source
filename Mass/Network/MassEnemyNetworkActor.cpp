@@ -105,14 +105,18 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 		return;
 	}
 
-	TickAccumulatorSeconds += static_cast<double>(DeltaSeconds);
 	ChecksumAccumulatorSeconds += static_cast<double>(DeltaSeconds);
 
-	while (TickAccumulatorSeconds >= FixedStepSeconds)
+	// The simulation subsystem owns the server clock. Publishing an independent
+	// actor clock can get ahead of the actual simulation under load and makes
+	// server/client checksum comparisons use different ticks.
+	if (UWorld* World = GetWorld())
 	{
-		++ServerSimulationTick;
-		TickAccumulatorSeconds -= FixedStepSeconds;
-		ApplyAuthoritativeTick();
+		if (UMassDeterministicSimulationSubsystem* Simulation =
+			World->GetSubsystem<UMassDeterministicSimulationSubsystem>())
+		{
+			ServerSimulationTick = static_cast<int64>(Simulation->GetSimulationTick());
+		}
 	}
 
 	if (ChecksumAccumulatorSeconds >= 1.0)
@@ -507,8 +511,8 @@ void AMassEnemyNetworkActor::ApplyAuthoritativeTick()
 			{
 				Simulation->SetCommandSequenceWatermark(
 					LastReceivedCommandSequence, ServerCommandSequence);
+				Simulation->SetAuthoritativeTick(ServerSimulationTick);
 			}
-			Simulation->SetAuthoritativeTick(ServerSimulationTick);
 		}
 	}
 }
