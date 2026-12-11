@@ -23,7 +23,7 @@ public:
 	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
 
 	/** Number of distant Mass enemies created on each network peer. */
-	static constexpr int32 DefaultEnemyCount = 9950;
+	static constexpr int32 DefaultEnemyCount = 1000;
 
 private:
 	void SpawnDistantEnemies(UWorld& World);
