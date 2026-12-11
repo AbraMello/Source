@@ -302,8 +302,7 @@ void AMassEnemyNetworkActor::QueueTargetChange(int32 NetworkID, const FIntVector
 
 	FMassDeterministicTargetCommand Command;
 	// Leave a one-second lead so every client can receive the reliable command before execution.
-	Command.ExecuteTick = static_cast<int64>(
-		CurrentSimulationTick + (NetworkID == 0 ? 4 : 20));
+	Command.ExecuteTick = static_cast<int64>(CurrentSimulationTick + 20);
 	Command.Sequence = NextCommandSequence;
 	ServerCommandSequence = NextCommandSequence;
 	Command.NetworkID = static_cast<uint32>(NetworkID);
@@ -511,7 +510,7 @@ void AMassEnemyNetworkActor::RefreshInitialSnapshot()
 	// are in flight. Otherwise clients can receive an old tick-zero snapshot
 	// after the server has already executed movement commands.
 	bInitialSnapshotTransferActive = true;
-	SnapshotPostSendDelaySeconds = 2.0;
+	SnapshotPostSendDelaySeconds = 5.0;
 	Simulation->SetSimulationPaused(true);
 	if (ServerSnapshotGeneration <= 0)
 	{
