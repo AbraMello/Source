@@ -488,53 +488,56 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		// Smooth acceleration and turning over several fixed ticks. Keep the
 		// blended speed instead of normalizing it back to full speed every tick;
 		// this lets agents slow down naturally as they reach the 5m boundary.
-		const int64 VelocityX =
-			(static_cast<int64>(Enemy.VelocityMMPerSecond.X) * 5 + DesiredVelocityX) / 6;
-		const int64 VelocityY =
-			(static_cast<int64>(Enemy.VelocityMMPerSecond.Y) * 5 + DesiredVelocityY) / 6;
+		int64 VelocityX =
+			(static_cast<int64>(Enemy.VelocityMMPerSecond.X) * 7 + DesiredVelocityX) / 8;
+		int64 VelocityY =
+			(static_cast<int64>(Enemy.VelocityMMPerSecond.Y) * 7 + DesiredVelocityY) / 8;
+
+		// Do not teleport an enemy back onto the 5m circle. Instead, remove
+		// only the inward part of its velocity when its next step would cross
+		// that circle. This keeps movement continuous while preserving the
+		// five-meter stopping distance for stationary players.
+		auto RemoveInwardPlayerVelocity = [&](const FIntVector& PlayerPosition)
+		{
+			const int64 DeltaX = static_cast<int64>(Position.X) - PlayerPosition.X;
+			const int64 DeltaY = static_cast<int64>(Position.Y) - PlayerPosition.Y;
+			const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+			const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
+			if (Distance == 0)
+			{
+				return;
+			}
+
+			const int64 MaxStepMM = FMath::Max<int64>(1, Enemy.SpeedMMPerSecond / SimulationRate);
+			const int64 BoundaryWithStep = HordePlayerExclusionRadiusMM + MaxStepMM;
+			if (Distance > static_cast<uint64>(BoundaryWithStep))
+			{
+				return;
+			}
+
+			const int64 RadialVelocity = VelocityX * DeltaX + VelocityY * DeltaY;
+			if (RadialVelocity < 0)
+			{
+				VelocityX -= (RadialVelocity * DeltaX) / static_cast<int64>(DistanceSquared);
+				VelocityY -= (RadialVelocity * DeltaY) / static_cast<int64>(DistanceSquared);
+			}
+		};
+		if (bHasPrimaryPlayerPosition)
+		{
+			RemoveInwardPlayerVelocity(PrimaryPlayerPositionMM);
+		}
+		if (bHasSecondaryPlayerPosition)
+		{
+			RemoveInwardPlayerVelocity(SecondaryPlayerPositionMM);
+		}
+
 		Enemy.VelocityMMPerSecond = FIntVector(
 			static_cast<int32>(VelocityX), static_cast<int32>(VelocityY), 0);
 
 		const int64 StepX = VelocityX / SimulationRate;
 		const int64 StepY = VelocityY / SimulationRate;
-		int64 ProposedX = static_cast<int64>(Position.X) + StepX;
-		int64 ProposedY = static_cast<int64>(Position.Y) + StepY;
-
-		// Final safety boundary around BOTH players. This prevents a player
-		// from walking into the horde's 5m exclusion area between steering ticks.
-		auto EnforcePlayerExclusion = [&](const FIntVector& PlayerPosition)
-		{
-			const int64 DeltaX = ProposedX - PlayerPosition.X;
-			const int64 DeltaY = ProposedY - PlayerPosition.Y;
-			const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
-			if (DistanceSquared >= PlayerExclusionRadiusSquared)
-			{
-				return;
-			}
-			const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
-			if (Distance > 0)
-			{
-				ProposedX = static_cast<int64>(PlayerPosition.X) +
-					(DeltaX * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance);
-				ProposedY = static_cast<int64>(PlayerPosition.Y) +
-					(DeltaY * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance);
-			}
-			else
-			{
-				const int64 Direction = (Enemy.NetworkID & 1u) == 0 ? 1 : -1;
-				ProposedX = static_cast<int64>(PlayerPosition.X) +
-					Direction * HordePlayerExclusionRadiusMM;
-				ProposedY = PlayerPosition.Y;
-			}
-		};
-		if (bHasPrimaryPlayerPosition)
-		{
-			EnforcePlayerExclusion(PrimaryPlayerPositionMM);
-		}
-		if (bHasSecondaryPlayerPosition)
-		{
-			EnforcePlayerExclusion(SecondaryPlayerPositionMM);
-		}
+		const int64 ProposedX = static_cast<int64>(Position.X) + StepX;
+		const int64 ProposedY = static_cast<int64>(Position.Y) + StepY;
 		NextPositions[Index].X = static_cast<int32>(ProposedX);
 		NextPositions[Index].Y = static_cast<int32>(ProposedY);
 	}
@@ -610,48 +613,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		}
 	}
 
-	// Reapply player boundaries after crowd-overlap resolution, because
-	// separating two enemies can otherwise push one back into a player.
-	for (int32 Index = 0; Index < NextPositions.Num(); ++Index)
-	{
-		for (int32 Pass = 0; Pass < 2; ++Pass)
-		{
-			auto EnforceFinalPlayerExclusion = [&](const FIntVector& PlayerPosition)
-			{
-				const int64 DeltaX = static_cast<int64>(NextPositions[Index].X) - PlayerPosition.X;
-				const int64 DeltaY = static_cast<int64>(NextPositions[Index].Y) - PlayerPosition.Y;
-				const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
-				if (DistanceSquared >= PlayerExclusionRadiusSquared)
-				{
-					return;
-				}
-				const uint64 Distance = IntegerSquareRoot(static_cast<uint64>(DistanceSquared));
-				if (Distance > 0)
-				{
-					NextPositions[Index].X = static_cast<int32>(
-						static_cast<int64>(PlayerPosition.X) +
-						(DeltaX * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance));
-					NextPositions[Index].Y = static_cast<int32>(
-						static_cast<int64>(PlayerPosition.Y) +
-						(DeltaY * HordePlayerExclusionRadiusMM) / static_cast<int64>(Distance));
-				}
-				else
-				{
-					const int32 Direction = (Enemies[Index].NetworkID & 1u) == 0 ? 1 : -1;
-					NextPositions[Index].X = PlayerPosition.X + Direction * HordePlayerExclusionRadiusMM;
-					NextPositions[Index].Y = PlayerPosition.Y;
-				}
-			};
-			if (bHasPrimaryPlayerPosition)
-			{
-				EnforceFinalPlayerExclusion(PrimaryPlayerPositionMM);
-			}
-			if (bHasSecondaryPlayerPosition)
-			{
-				EnforceFinalPlayerExclusion(SecondaryPlayerPositionMM);
-			}
-		}
-	}
+	// Player avoidance is handled through continuous velocity steering above.
+	// No post-simulation position snapping is performed.
 
 	for (int32 Index = 0; Index < Enemies.Num(); ++Index)
 	{
