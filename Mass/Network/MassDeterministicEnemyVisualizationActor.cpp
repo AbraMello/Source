@@ -72,7 +72,7 @@ AMassDeterministicEnemyVisualizationActor::AMassDeterministicEnemyVisualizationA
 		TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	if (BaseMaterial.Succeeded())
 	{
-		const auto SetColor = [this, &BaseMaterial](UMaterialInstanceDynamic*& Material,
+		const auto SetColor = [this, &BaseMaterial](TObjectPtr<UMaterialInstanceDynamic>& Material,
 			UInstancedStaticMeshComponent* Component, const FLinearColor& Color)
 		{
 			Material = UMaterialInstanceDynamic::Create(BaseMaterial.Object, this);
