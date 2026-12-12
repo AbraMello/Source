@@ -208,6 +208,59 @@ void UMassRuntimeNavigationSubsystem::ProcessGenerationBatch(UWorld& World)
 	}
 }
 
+bool UMassRuntimeNavigationSubsystem::InstallAuthoritativeGrid(
+	int32 InWidth,
+	int32 InHeight,
+	int32 InCellSizeMM,
+	const FIntVector& InOriginMM,
+	const TArray<FMassRuntimeNavigationCell>& InCells)
+{
+	const int64 ExpectedCellCount = static_cast<int64>(InWidth) * static_cast<int64>(InHeight);
+
+	if (InWidth <= 0 || InHeight <= 0 ||
+		InCellSizeMM <= 0 ||
+		ExpectedCellCount <= 0 ||
+		ExpectedCellCount > MaxGridCells ||
+		InCells.Num() != ExpectedCellCount)
+	{
+		UE_LOG(LogTemp, Error,
+			TEXT("MASS NAVIGATION: Rejected authoritative grid. Width=%d Height=%d CellSizeMM=%d Cells=%d."),
+			InWidth, InHeight, InCellSizeMM, InCells.Num());
+		return false;
+	}
+
+	// Clients install the exact server-generated cells. Convert the transmitted
+	// millimeter origin back to Unreal centimeters without resampling the world.
+	GridWidth = InWidth;
+	GridHeight = InHeight;
+	CellSizeMM = InCellSizeMM;
+	GridOrigin = FVector(
+		static_cast<double>(InOriginMM.X) / 10.0,
+		static_cast<double>(InOriginMM.Y) / 10.0,
+		static_cast<double>(InOriginMM.Z) / 10.0);
+	Cells = InCells;
+	NextCellIndex = Cells.Num();
+	bGenerationStarted = true;
+	bReady = true;
+
+	int32 WalkableCells = 0;
+	for (const FMassRuntimeNavigationCell& Cell : Cells)
+	{
+		WalkableCells += Cell.bWalkable ? 1 : 0;
+	}
+
+	UE_LOG(LogTemp, Display,
+		TEXT("MASS NAVIGATION: Authoritative grid installed. Grid=%dx%d Cells=%d Walkable=%d Blocked=%d CellSize=%dcm."),
+		GridWidth,
+		GridHeight,
+		Cells.Num(),
+		WalkableCells,
+		Cells.Num() - WalkableCells,
+		CellSizeMM / 10);
+
+	return true;
+}
+
 bool UMassRuntimeNavigationSubsystem::GetCell(
 	int32 X, int32 Y, FMassRuntimeNavigationCell& OutCell) const
 {
