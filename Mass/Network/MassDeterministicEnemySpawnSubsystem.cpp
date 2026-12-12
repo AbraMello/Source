@@ -19,7 +19,7 @@ namespace
 	constexpr double SpawnHeightCentimeters = 0.0;
 
 // All distant enemies participate in the server-authoritative horde simulation.
-constexpr int32 HordeSpeedMMPerSecond = 12000;
+constexpr int32 HordeSpeedMMPerSecond = 20000;
 }
 
 void UMassDeterministicEnemySpawnSubsystem::OnWorldBeginPlay(UWorld& InWorld)
