@@ -203,6 +203,26 @@ void UMassDeterministicSimulationSubsystem::RegisterEnemies(
 	}
 }
 
+int64 UMassDeterministicSimulationSubsystem::GetEnemyNearestPlayerDistanceSquared(
+	const FIntVector& EnemyPositionMM) const
+{
+	int64 ClosestDistanceSquared = MAX_int64;
+	if (bHasPrimaryPlayerPosition)
+	{
+		const int64 DeltaX = static_cast<int64>(EnemyPositionMM.X) - PrimaryPlayerPositionMM.X;
+		const int64 DeltaY = static_cast<int64>(EnemyPositionMM.Y) - PrimaryPlayerPositionMM.Y;
+		ClosestDistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+	}
+	if (bHasSecondaryPlayerPosition)
+	{
+		const int64 DeltaX = static_cast<int64>(EnemyPositionMM.X) - SecondaryPlayerPositionMM.X;
+		const int64 DeltaY = static_cast<int64>(EnemyPositionMM.Y) - SecondaryPlayerPositionMM.Y;
+		const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+		ClosestDistanceSquared = FMath::Min(ClosestDistanceSquared, DistanceSquared);
+	}
+	return ClosestDistanceSquared;
+}
+
 bool UMassDeterministicSimulationSubsystem::FindNetworkIDForSpawnKey(
 	const FIntVector& SpawnPositionMM, const TSet<uint32>& ClaimedIDs,
 	uint32& OutNetworkID) const
