@@ -617,46 +617,93 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 
 		if (World)
 		{
-			const FVector SweepStart = StartLocation +
-				FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
-			const FVector SweepEnd = EndLocation +
-				FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
-			const FCollisionShape WallShape =
-				FCollisionShape::MakeSphere(WallSweepRadiusCentimeters);
-			FHitResult WallHit;
-
-			if (World->SweepSingleByChannel(
-				WallHit, SweepStart, SweepEnd, FQuat::Identity,
-				ECC_WorldStatic, WallShape, EnvironmentQueryParams))
+			// Find the destination floor first. The wall sweep follows the ramp's
+			// height so an uphill surface is not mistaken for a vertical wall.
+			auto FindWalkableGround = [&](const FVector& Candidate, double& OutGroundZ)
 			{
-				const FVector MoveDelta = SweepEnd - SweepStart;
-				FVector SlideDelta = MoveDelta;
-				const FVector WallNormal(WallHit.ImpactNormal.X, WallHit.ImpactNormal.Y, 0.0);
-				const double IntoWall = FVector::DotProduct(MoveDelta, WallNormal);
-				if (IntoWall < 0.0)
+				const FVector GroundStart(
+					Candidate.X, Candidate.Y,
+					StartLocation.Z + GroundTraceAboveCentimeters);
+				const FVector GroundEnd(
+					Candidate.X, Candidate.Y,
+					StartLocation.Z - GroundTraceBelowCentimeters);
+				FHitResult GroundHit;
+				if (!World->LineTraceSingleByChannel(
+					GroundHit, GroundStart, GroundEnd, ECC_WorldStatic, EnvironmentQueryParams) ||
+					GroundHit.ImpactNormal.Z < MinimumWalkableGroundNormalZ)
 				{
-					SlideDelta -= WallNormal * IntoWall;
+					return false;
 				}
+				OutGroundZ = GroundHit.ImpactPoint.Z;
+				return true;
+			};
 
-				if (SlideDelta.IsNearlyZero())
+			double DestinationGroundZ = StartLocation.Z;
+			if (!FindWalkableGround(EndLocation, DestinationGroundZ))
+			{
+				EndLocation = StartLocation;
+				VelocityX = 0;
+				VelocityY = 0;
+			}
+			else
+			{
+				EndLocation.Z = DestinationGroundZ;
+				const FVector SweepStart = StartLocation +
+					FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
+				const FVector SweepEnd = EndLocation +
+					FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
+				const FCollisionShape WallShape =
+					FCollisionShape::MakeSphere(WallSweepRadiusCentimeters);
+				FHitResult WallHit;
+
+				if (World->SweepSingleByChannel(
+					WallHit, SweepStart, SweepEnd, FQuat::Identity,
+					ECC_WorldStatic, WallShape, EnvironmentQueryParams))
 				{
-					EndLocation = StartLocation;
-				}
-				else
-				{
-					FHitResult SlideHit;
-					const FVector SlideEnd = SweepStart + SlideDelta;
-					if (World->SweepSingleByChannel(
-						SlideHit, SweepStart, SlideEnd, FQuat::Identity,
-						ECC_WorldStatic, WallShape, EnvironmentQueryParams))
+					const FVector MoveDelta = SweepEnd - SweepStart;
+					FVector SlideDelta = MoveDelta;
+					const FVector WallNormal(WallHit.ImpactNormal.X, WallHit.ImpactNormal.Y, 0.0);
+					const double IntoWall = FVector::DotProduct(MoveDelta, WallNormal);
+					if (IntoWall < 0.0)
 					{
-						EndLocation = SlideHit.Location -
-							FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
+						SlideDelta -= WallNormal * IntoWall;
+					}
+
+					if (SlideDelta.IsNearlyZero())
+					{
+						EndLocation = StartLocation;
+						VelocityX = 0;
+						VelocityY = 0;
 					}
 					else
 					{
-						EndLocation = SlideEnd -
-							FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
+						FHitResult SlideHit;
+						const FVector SlideEnd = SweepStart + SlideDelta;
+						if (World->SweepSingleByChannel(
+							SlideHit, SweepStart, SlideEnd, FQuat::Identity,
+							ECC_WorldStatic, WallShape, EnvironmentQueryParams))
+						{
+							EndLocation = SlideHit.Location -
+								FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
+						}
+						else
+						{
+							EndLocation = SlideEnd -
+								FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
+						}
+
+						// The slide may have changed X/Y, so resample its floor height.
+						double SlideGroundZ = StartLocation.Z;
+						if (FindWalkableGround(EndLocation, SlideGroundZ))
+						{
+							EndLocation.Z = SlideGroundZ;
+						}
+						else
+						{
+							EndLocation = StartLocation;
+							VelocityX = 0;
+							VelocityY = 0;
+						}
 					}
 				}
 
@@ -665,35 +712,7 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 				VelocityY = FMath::RoundToInt64(
 					(EndLocation.Y - StartLocation.Y) * MillimetersPerCentimeter * SimulationRate);
 			}
-
-			// Sample the floor at the proposed location. A valid, walkable hit
-			// supplies the quantized Z coordinate; missing ground or a steep
-			// surface blocks horizontal movement instead of letting the horde
-			// walk off a ledge or climb a vertical wall.
-			const FVector GroundStart(
-				EndLocation.X, EndLocation.Y,
-				StartLocation.Z + GroundTraceAboveCentimeters);
-			const FVector GroundEnd(
-				EndLocation.X, EndLocation.Y,
-				StartLocation.Z - GroundTraceBelowCentimeters);
-			FHitResult GroundHit;
-			const bool bFoundWalkableGround =
-				World->LineTraceSingleByChannel(
-					GroundHit, GroundStart, GroundEnd, ECC_WorldStatic, EnvironmentQueryParams) &&
-				GroundHit.ImpactNormal.Z >= MinimumWalkableGroundNormalZ;
-
-			if (bFoundWalkableGround)
-			{
-				EndLocation.Z = GroundHit.ImpactPoint.Z;
-			}
-			else
-			{
-				EndLocation = StartLocation;
-				VelocityX = 0;
-				VelocityY = 0;
-			}
 		}
-
 		Enemy.VelocityMMPerSecond = FIntVector(
 			static_cast<int32>(VelocityX), static_cast<int32>(VelocityY), 0);
 		NextPositions[Index].X = FMath::RoundToInt(
