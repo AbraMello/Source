@@ -48,11 +48,14 @@ private:
 	TArray<uint32> InstanceNetworkIDs;
 	TArray<int32> InstanceGroups;
 	TArray<int32> GroupInstanceIndices;
+	TArray<int32> GroupStateIndices[4];
 	uint64 LastObservedSimulationTick = MAX_uint64;
 	double TimeSinceSimulationUpdate = 0.0;
 
 	void BuildGroups(const TArray<FMassDeterministicEnemyState>& States,
 		UMassDeterministicSimulationSubsystem* Simulation, TArray<int32>& OutGroups) const;
 	void RebuildInstances(const TArray<FMassDeterministicEnemyState>& States,
+		const TArray<int32>& Groups);
+	void UpdateInstanceGroups(const TArray<FMassDeterministicEnemyState>& States,
 		const TArray<int32>& Groups);
 };
