@@ -10,10 +10,7 @@
 class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 
-/**
- * Local-only visualization for deterministic Mass enemies.
- * No enemy Actors are created or replicated individually.
- */
+/** Local-only visualization for deterministic Mass enemies. */
 UCLASS()
 class MASS_API AMassDeterministicEnemyVisualizationActor : public AActor
 {
@@ -21,33 +18,41 @@ class MASS_API AMassDeterministicEnemyVisualizationActor : public AActor
 
 public:
 	AMassDeterministicEnemyVisualizationActor();
-
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
 	UPROPERTY(VisibleAnywhere, Category="Mass Visualization")
-	TObjectPtr<UInstancedStaticMeshComponent> EnemyInstances;
+	TObjectPtr<UInstancedStaticMeshComponent> ServerEnemyInstances;
 
 	UPROPERTY(VisibleAnywhere, Category="Mass Visualization")
 	TObjectPtr<UInstancedStaticMeshComponent> ClientEnemyInstances;
 
 	UPROPERTY(VisibleAnywhere, Category="Mass Visualization")
-	TObjectPtr<UInstancedStaticMeshComponent> UntargetedEnemyInstances;
+	TObjectPtr<UInstancedStaticMeshComponent> NearEnemyInstances;
+
+	UPROPERTY(VisibleAnywhere, Category="Mass Visualization")
+	TObjectPtr<UInstancedStaticMeshComponent> IdleEnemyInstances;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> HostMaterial;
+	TObjectPtr<UMaterialInstanceDynamic> ServerMaterial;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> ClientMaterial;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> UntargetedMaterial;
+	TObjectPtr<UMaterialInstanceDynamic> NearMaterial;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> IdleMaterial;
 
 	TArray<uint32> InstanceNetworkIDs;
-		TArray<int32> InstanceGroups;
+	TArray<int32> InstanceGroups;
 	TArray<int32> GroupInstanceIndices;
 	uint64 LastObservedSimulationTick = MAX_uint64;
 	double TimeSinceSimulationUpdate = 0.0;
 
-	void RebuildInstances(const TArray<FMassDeterministicEnemyState>& States);
+	void BuildGroups(const TArray<FMassDeterministicEnemyState>& States,
+		UMassDeterministicSimulationSubsystem* Simulation, TArray<int32>& OutGroups) const;
+	void RebuildInstances(const TArray<FMassDeterministicEnemyState>& States,
+		const TArray<int32>& Groups);
 };
