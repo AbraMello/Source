@@ -3,6 +3,9 @@
 #include "MassDeterministicSimulationSubsystem.h"
 
 #include "Stats/Stats.h"
+#include "Engine/World.h"
+#include "CollisionQueryParams.h"
+#include "Engine/HitResult.h"
 
 namespace
 {
@@ -356,6 +359,15 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 	const int64 NeighborRadiusSquared =
 		static_cast<int64>(HordeBoidsNeighborRadiusMM) * HordeBoidsNeighborRadiusMM;
 
+	UWorld* World = GetWorld();
+	FCollisionQueryParams EnvironmentQueryParams(SCENE_QUERY_STAT(MassLockstepEnvironment), false);
+	constexpr double MillimetersPerCentimeter = 10.0;
+	constexpr double GroundTraceAboveCentimeters = 300.0;
+	constexpr double GroundTraceBelowCentimeters = 1000.0;
+	constexpr double WallSweepRadiusCentimeters = 30.0;
+	constexpr double WallSweepCenterHeightCentimeters = 50.0;
+	constexpr float MinimumWalkableGroundNormalZ = 0.5f;
+
 	// Deterministic Boids: nearest-player seeking, close-range avoidance,
 	// separation, alignment and cohesion.
 	// All calculations use integer millimeters and stable NetworkID iteration order.
@@ -586,15 +598,110 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			RemoveInwardPlayerVelocity(SecondaryPlayerPositionMM);
 		}
 
-		Enemy.VelocityMMPerSecond = FIntVector(
-			static_cast<int32>(VelocityX), static_cast<int32>(VelocityY), 0);
-
 		const int64 StepX = VelocityX / SimulationRate;
 		const int64 StepY = VelocityY / SimulationRate;
 		const int64 ProposedX = static_cast<int64>(Position.X) + StepX;
 		const int64 ProposedY = static_cast<int64>(Position.Y) + StepY;
-		NextPositions[Index].X = static_cast<int32>(ProposedX);
-		NextPositions[Index].Y = static_cast<int32>(ProposedY);
+
+		// World collision is queried against static geometry only. Every peer
+		// runs the same fixed-tick query and quantizes the result back to mm,
+		// keeping the lockstep state integer-based.
+		FVector StartLocation(
+			static_cast<double>(Position.X) / MillimetersPerCentimeter,
+			static_cast<double>(Position.Y) / MillimetersPerCentimeter,
+			static_cast<double>(Position.Z) / MillimetersPerCentimeter);
+		FVector EndLocation(
+			static_cast<double>(ProposedX) / MillimetersPerCentimeter,
+			static_cast<double>(ProposedY) / MillimetersPerCentimeter,
+			StartLocation.Z);
+
+		if (World)
+		{
+			const FVector SweepStart = StartLocation +
+				FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
+			const FVector SweepEnd = EndLocation +
+				FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
+			const FCollisionShape WallShape =
+				FCollisionShape::MakeSphere(WallSweepRadiusCentimeters);
+			FHitResult WallHit;
+
+			if (World->SweepSingleByChannel(
+				WallHit, SweepStart, SweepEnd, FQuat::Identity,
+				ECC_WorldStatic, WallShape, EnvironmentQueryParams))
+			{
+				const FVector MoveDelta = SweepEnd - SweepStart;
+				FVector SlideDelta = MoveDelta;
+				const FVector WallNormal(WallHit.ImpactNormal.X, WallHit.ImpactNormal.Y, 0.0);
+				const double IntoWall = FVector::DotProduct(MoveDelta, WallNormal);
+				if (IntoWall < 0.0)
+				{
+					SlideDelta -= WallNormal * IntoWall;
+				}
+
+				if (SlideDelta.IsNearlyZero())
+				{
+					EndLocation = StartLocation;
+				}
+				else
+				{
+					FHitResult SlideHit;
+					const FVector SlideEnd = SweepStart + SlideDelta;
+					if (World->SweepSingleByChannel(
+						SlideHit, SweepStart, SlideEnd, FQuat::Identity,
+						ECC_WorldStatic, WallShape, EnvironmentQueryParams))
+					{
+						EndLocation = SlideHit.Location -
+							FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
+					}
+					else
+					{
+						EndLocation = SlideEnd -
+							FVector(0.0, 0.0, WallSweepCenterHeightCentimeters);
+					}
+				}
+
+				VelocityX = FMath::RoundToInt64(
+					(EndLocation.X - StartLocation.X) * MillimetersPerCentimeter * SimulationRate);
+				VelocityY = FMath::RoundToInt64(
+					(EndLocation.Y - StartLocation.Y) * MillimetersPerCentimeter * SimulationRate);
+			}
+
+			// Sample the floor at the proposed location. A valid, walkable hit
+			// supplies the quantized Z coordinate; missing ground or a steep
+			// surface blocks horizontal movement instead of letting the horde
+			// walk off a ledge or climb a vertical wall.
+			const FVector GroundStart(
+				EndLocation.X, EndLocation.Y,
+				StartLocation.Z + GroundTraceAboveCentimeters);
+			const FVector GroundEnd(
+				EndLocation.X, EndLocation.Y,
+				StartLocation.Z - GroundTraceBelowCentimeters);
+			FHitResult GroundHit;
+			const bool bFoundWalkableGround =
+				World->LineTraceSingleByChannel(
+					GroundHit, GroundStart, GroundEnd, ECC_WorldStatic, EnvironmentQueryParams) &&
+				GroundHit.ImpactNormal.Z >= MinimumWalkableGroundNormalZ;
+
+			if (bFoundWalkableGround)
+			{
+				EndLocation.Z = GroundHit.ImpactPoint.Z;
+			}
+			else
+			{
+				EndLocation = StartLocation;
+				VelocityX = 0;
+				VelocityY = 0;
+			}
+		}
+
+		Enemy.VelocityMMPerSecond = FIntVector(
+			static_cast<int32>(VelocityX), static_cast<int32>(VelocityY), 0);
+		NextPositions[Index].X = FMath::RoundToInt(
+			EndLocation.X * MillimetersPerCentimeter);
+		NextPositions[Index].Y = FMath::RoundToInt(
+			EndLocation.Y * MillimetersPerCentimeter);
+		NextPositions[Index].Z = FMath::RoundToInt(
+			EndLocation.Z * MillimetersPerCentimeter);
 	}
 
 	// Resolve overlaps with a grid-based Jacobi pass. Every pair reads from
