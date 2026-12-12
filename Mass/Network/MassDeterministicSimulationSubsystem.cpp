@@ -485,10 +485,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 						if (Distance > 0)
 						{
 							const int64 Overlap = HordeSeparationRadiusMM - static_cast<int64>(Distance);
-						// Reduce the force so agents turn progressively instead of
-						// sharply reversing direction at high movement speeds.
-						SeparationX -= (DeltaX * Overlap) / (static_cast<int64>(Distance) * 3);
-						SeparationY -= (DeltaY * Overlap) / (static_cast<int64>(Distance) * 3);
+							SeparationX -= (DeltaX * Overlap) / static_cast<int64>(Distance);
+							SeparationY -= (DeltaY * Overlap) / static_cast<int64>(Distance);
 						}
 					}
 				}
@@ -655,8 +653,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 							const uint32 PairHash = Enemies[Index].NetworkID ^
 								(Enemies[OtherIndex].NetworkID * 2654435761u);
 							const int32 Sign = (PairHash & 1u) == 0 ? 1 : -1;
-							NextPositions[Index].X += Sign * 125;
-							NextPositions[OtherIndex].X -= Sign * 125;
+							NextPositions[Index].X += Sign * 500;
+							NextPositions[OtherIndex].X -= Sign * 500;
 							continue;
 						}
 
@@ -669,11 +667,8 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 
 						const int64 Overlap = HordeSeparationRadiusMM -
 							static_cast<int64>(Distance);
-						// Apply only a quarter of the overlap on each pass. This
-						// prevents large position corrections at 1m per simulation tick.
-						const int64 Correction = Overlap / 4;
-						const int64 FirstCorrection = (Correction + 1) / 2;
-						const int64 SecondCorrection = Correction / 2;
+						const int64 FirstCorrection = (Overlap + 1) / 2;
+						const int64 SecondCorrection = Overlap / 2;
 						NextPositions[Index].X += static_cast<int32>(
 							(DeltaX * FirstCorrection) / static_cast<int64>(Distance));
 						NextPositions[Index].Y += static_cast<int32>(
