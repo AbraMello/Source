@@ -6,29 +6,26 @@
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
-#include "MassDeterministicSimulationSubsystem.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
 {
-	constexpr int32 HostTargetGroup = 0;
-	constexpr int32 ClientTargetGroup = 1;
-	constexpr int32 UntargetedGroup = 2;
+	constexpr int32 ServerGroup = 0;
+	constexpr int32 ClientGroup = 1;
+	constexpr int32 NearGroup = 2;
+	constexpr int32 IdleGroup = 3;
+	constexpr int32 NearEnemyCount = 20;
 
-	UInstancedStaticMeshComponent* GetGroupComponent(
-		const int32 Group,
-		UInstancedStaticMeshComponent* HostComponent,
-		UInstancedStaticMeshComponent* ClientComponent,
-		UInstancedStaticMeshComponent* UntargetedComponent)
+	UInstancedStaticMeshComponent* GetGroupComponent(int32 Group,
+		UInstancedStaticMeshComponent* Server, UInstancedStaticMeshComponent* Client,
+		UInstancedStaticMeshComponent* Near, UInstancedStaticMeshComponent* Idle)
 	{
 		switch (Group)
 		{
-		case HostTargetGroup:
-			return HostComponent;
-		case ClientTargetGroup:
-			return ClientComponent;
-		default:
-			return UntargetedComponent;
+		case ServerGroup: return Server;
+		case ClientGroup: return Client;
+		case NearGroup: return Near;
+		default: return Idle;
 		}
 	}
 }
@@ -40,99 +37,102 @@ AMassDeterministicEnemyVisualizationActor::AMassDeterministicEnemyVisualizationA
 	bReplicates = false;
 	SetReplicateMovement(false);
 
-	EnemyInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("HostCubeInstances"));
-	SetRootComponent(EnemyInstances);
+	ServerEnemyInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("ServerCubeInstances"));
+	SetRootComponent(ServerEnemyInstances);
+	ClientEnemyInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("ClientCircleInstances"));
+	ClientEnemyInstances->SetupAttachment(ServerEnemyInstances);
+	NearEnemyInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("NearTriangleInstances"));
+	NearEnemyInstances->SetupAttachment(ServerEnemyInstances);
+	IdleEnemyInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("IdleTubeInstances"));
+	IdleEnemyInstances->SetupAttachment(ServerEnemyInstances);
 
-	ClientEnemyInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("ClientSphereInstances"));
-	ClientEnemyInstances->SetupAttachment(EnemyInstances);
-
-	UntargetedEnemyInstances = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("UntargetedTriangleInstances"));
-	UntargetedEnemyInstances->SetupAttachment(EnemyInstances);
-
-	const auto ConfigureInstances = [](UInstancedStaticMeshComponent* Component)
+	const auto Configure = [](UInstancedStaticMeshComponent* Component)
 	{
 		Component->SetMobility(EComponentMobility::Movable);
 		Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Component->SetGenerateOverlapEvents(false);
 		Component->SetCanEverAffectNavigation(false);
 		Component->SetCastShadow(false);
-		Component->SetNumCustomDataFloats(0);
 	};
+	Configure(ServerEnemyInstances);
+	Configure(ClientEnemyInstances);
+	Configure(NearEnemyInstances);
+	Configure(IdleEnemyInstances);
 
-	ConfigureInstances(EnemyInstances);
-	ConfigureInstances(ClientEnemyInstances);
-	ConfigureInstances(UntargetedEnemyInstances);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cone(TEXT("/Engine/BasicShapes/Cone.Cone"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	if (Cube.Succeeded()) ServerEnemyInstances->SetStaticMesh(Cube.Object);
+	if (Sphere.Succeeded()) ClientEnemyInstances->SetStaticMesh(Sphere.Object);
+	if (Cone.Succeeded()) NearEnemyInstances->SetStaticMesh(Cone.Object);
+	if (Cylinder.Succeeded()) IdleEnemyInstances->SetStaticMesh(Cylinder.Object);
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(
-		TEXT("/Engine/BasicShapes/Cube.Cube"));
-	if (CubeMesh.Succeeded())
-	{
-		EnemyInstances->SetStaticMesh(CubeMesh.Object);
-	}
-
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(
-		TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	if (SphereMesh.Succeeded())
-	{
-		ClientEnemyInstances->SetStaticMesh(SphereMesh.Object);
-	}
-
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeMesh(
-		TEXT("/Engine/BasicShapes/Cone.Cone"));
-	if (ConeMesh.Succeeded())
-	{
-		UntargetedEnemyInstances->SetStaticMesh(ConeMesh.Object);
-	}
-
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BasicShapeMaterial(
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> BaseMaterial(
 		TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-	if (BasicShapeMaterial.Succeeded())
+	if (BaseMaterial.Succeeded())
 	{
-		HostMaterial = UMaterialInstanceDynamic::Create(BasicShapeMaterial.Object, this);
-		ClientMaterial = UMaterialInstanceDynamic::Create(BasicShapeMaterial.Object, this);
-		UntargetedMaterial = UMaterialInstanceDynamic::Create(BasicShapeMaterial.Object, this);
+		const auto SetColor = [this, &BaseMaterial](UMaterialInstanceDynamic*& Material,
+			UInstancedStaticMeshComponent* Component, const FLinearColor& Color)
+		{
+			Material = UMaterialInstanceDynamic::Create(BaseMaterial.Object, this);
+			if (Material)
+			{
+				Material->SetVectorParameterValue(TEXT("Color"), Color);
+				Component->SetMaterial(0, Material);
+			}
+		};
+		SetColor(ServerMaterial, ServerEnemyInstances, FLinearColor(1.0f, 0.05f, 0.05f, 1.0f));
+		SetColor(ClientMaterial, ClientEnemyInstances, FLinearColor(0.05f, 0.25f, 1.0f, 1.0f));
+		SetColor(NearMaterial, NearEnemyInstances, FLinearColor(1.0f, 0.75f, 0.05f, 1.0f));
+		SetColor(IdleMaterial, IdleEnemyInstances, FLinearColor(0.45f, 0.45f, 0.45f, 1.0f));
+	}
+}
 
-		if (HostMaterial)
-		{
-			HostMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.0f, 0.05f, 0.05f, 1.0f));
-			EnemyInstances->SetMaterial(0, HostMaterial);
-		}
-		if (ClientMaterial)
-		{
-			ClientMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.05f, 0.25f, 1.0f, 1.0f));
-			ClientEnemyInstances->SetMaterial(0, ClientMaterial);
-		}
-		if (UntargetedMaterial)
-		{
-			UntargetedMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.05f, 1.0f, 0.15f, 1.0f));
-			UntargetedEnemyInstances->SetMaterial(0, UntargetedMaterial);
-		}
+void AMassDeterministicEnemyVisualizationActor::BuildGroups(
+	const TArray<FMassDeterministicEnemyState>& States,
+	UMassDeterministicSimulationSubsystem* Simulation, TArray<int32>& OutGroups) const
+{
+	OutGroups.SetNum(States.Num());
+	TArray<TPair<int64, int32>> Distances;
+	Distances.Reserve(States.Num());
+
+	for (int32 Index = 0; Index < States.Num(); ++Index)
+	{
+		const int32 Target = Simulation->GetEnemyTargetPlayerIndex(States[Index].PositionMM);
+		OutGroups[Index] = Target == 0 ? ServerGroup : Target == 1 ? ClientGroup : IdleGroup;
+		const int64 Distance = Simulation->GetEnemyNearestPlayerDistanceSquared(States[Index].PositionMM);
+		if (Distance != MAX_int64) Distances.Emplace(Distance, Index);
+	}
+
+	Distances.Sort([](const TPair<int64, int32>& A, const TPair<int64, int32>& B)
+	{
+		return A.Key == B.Key ? A.Value < B.Value : A.Key < B.Key;
+	});
+
+	const int32 Count = FMath::Min(NearEnemyCount, Distances.Num());
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		OutGroups[Distances[Index].Value] = NearGroup;
 	}
 }
 
 void AMassDeterministicEnemyVisualizationActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-
-	if (!EnemyInstances || !ClientEnemyInstances || !UntargetedEnemyInstances ||
-		!EnemyInstances->GetStaticMesh() || !ClientEnemyInstances->GetStaticMesh() ||
-		!UntargetedEnemyInstances->GetStaticMesh())
-	{
-		return;
-	}
+	if (!ServerEnemyInstances || !ClientEnemyInstances || !NearEnemyInstances || !IdleEnemyInstances ||
+		!ServerEnemyInstances->GetStaticMesh() || !ClientEnemyInstances->GetStaticMesh() ||
+		!NearEnemyInstances->GetStaticMesh() || !IdleEnemyInstances->GetStaticMesh()) return;
 
 	UWorld* World = GetWorld();
 	UMassDeterministicSimulationSubsystem* Simulation =
 		World ? World->GetSubsystem<UMassDeterministicSimulationSubsystem>() : nullptr;
-	if (!Simulation)
-	{
-		return;
-	}
+	if (!Simulation) return;
 
-	const uint64 CurrentSimulationTick = Simulation->GetSimulationTick();
-	if (CurrentSimulationTick != LastObservedSimulationTick)
+	const uint64 CurrentTick = Simulation->GetSimulationTick();
+	if (CurrentTick != LastObservedSimulationTick)
 	{
-		LastObservedSimulationTick = CurrentSimulationTick;
+		LastObservedSimulationTick = CurrentTick;
 		TimeSinceSimulationUpdate = 0.0;
 	}
 	else
@@ -142,156 +142,83 @@ void AMassDeterministicEnemyVisualizationActor::Tick(float DeltaSeconds)
 
 	TArray<FMassDeterministicEnemyState> States;
 	Simulation->CopyState(States);
-	if (States.IsEmpty())
-	{
-		if (InstanceNetworkIDs.Num() > 0)
-		{
-			RebuildInstances(States);
-		}
-		return;
-	}
+	TArray<int32> CurrentGroups;
+	BuildGroups(States, Simulation, CurrentGroups);
 
-	if (InstanceNetworkIDs.Num() != States.Num())
-	{
-		RebuildInstances(States);
-	}
-	else
+	bool bRebuild = InstanceNetworkIDs.Num() != States.Num();
+	if (!bRebuild)
 	{
 		for (int32 Index = 0; Index < States.Num(); ++Index)
 		{
-			const FMassDeterministicEnemyState& State = States[Index];
-			if (InstanceNetworkIDs[Index] != State.NetworkID)
+			if (InstanceNetworkIDs[Index] != States[Index].NetworkID ||
+				InstanceGroups[Index] != CurrentGroups[Index])
 			{
-				RebuildInstances(States);
-				break;
-			}
-
-			const int32 TargetPlayerIndex = Simulation->GetEnemyTargetPlayerIndex(State.PositionMM);
-			const int32 CurrentGroup = TargetPlayerIndex == 0
-				? HostTargetGroup
-				: TargetPlayerIndex == 1
-					? ClientTargetGroup
-					: UntargetedGroup;
-
-			if (InstanceGroups[Index] != CurrentGroup)
-			{
-				RebuildInstances(States);
+				bRebuild = true;
 				break;
 			}
 		}
 	}
+	if (bRebuild) RebuildInstances(States, CurrentGroups);
 
-	// Render between fixed simulation steps by projecting the latest deterministic
-	// position forward using its deterministic velocity. This adds no input or
-	// network buffering delay; projection is capped at one fixed-step duration.
 	constexpr double MaxExtrapolationSeconds =
 		static_cast<double>(UMassDeterministicSimulationSubsystem::FixedStepMilliseconds) / 1000.0;
-	const double ExtrapolationSeconds =
-		FMath::Min(TimeSinceSimulationUpdate, MaxExtrapolationSeconds);
+	const double ExtrapolationSeconds = FMath::Min(TimeSinceSimulationUpdate, MaxExtrapolationSeconds);
 
 	for (int32 Index = 0; Index < States.Num(); ++Index)
 	{
 		const FMassDeterministicEnemyState& State = States[Index];
-		const double XMM = static_cast<double>(State.PositionMM.X) +
-			static_cast<double>(State.VelocityMMPerSecond.X) * ExtrapolationSeconds;
-		const double YMM = static_cast<double>(State.PositionMM.Y) +
-			static_cast<double>(State.VelocityMMPerSecond.Y) * ExtrapolationSeconds;
-		const double ZMM = static_cast<double>(State.PositionMM.Z) +
-			static_cast<double>(State.VelocityMMPerSecond.Z) * ExtrapolationSeconds;
-
-		const FVector Location(XMM / 10.0, YMM / 10.0, ZMM / 10.0 + 100.0);
-		const FTransform InstanceTransform(FRotator::ZeroRotator, Location, FVector(1.0));
-		UInstancedStaticMeshComponent* GroupComponent = GetGroupComponent(
-			InstanceGroups[Index], EnemyInstances, ClientEnemyInstances, UntargetedEnemyInstances);
-		GroupComponent->UpdateInstanceTransform(
-			GroupInstanceIndices[Index], InstanceTransform, false, false, false);
+		const FVector Location(
+			(static_cast<double>(State.PositionMM.X) + State.VelocityMMPerSecond.X * ExtrapolationSeconds) / 10.0,
+			(static_cast<double>(State.PositionMM.Y) + State.VelocityMMPerSecond.Y * ExtrapolationSeconds) / 10.0,
+			(static_cast<double>(State.PositionMM.Z) + State.VelocityMMPerSecond.Z * ExtrapolationSeconds) / 10.0 + 100.0);
+		const FTransform Transform(FRotator::ZeroRotator, Location, FVector(1.0));
+		GetGroupComponent(InstanceGroups[Index], ServerEnemyInstances, ClientEnemyInstances,
+			NearEnemyInstances, IdleEnemyInstances)->UpdateInstanceTransform(
+			GroupInstanceIndices[Index], Transform, false, false, false);
 	}
 
-	EnemyInstances->MarkRenderStateDirty();
+	ServerEnemyInstances->MarkRenderStateDirty();
 	ClientEnemyInstances->MarkRenderStateDirty();
-	UntargetedEnemyInstances->MarkRenderStateDirty();
+	NearEnemyInstances->MarkRenderStateDirty();
+	IdleEnemyInstances->MarkRenderStateDirty();
 }
 
 void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
-	const TArray<FMassDeterministicEnemyState>& States)
+	const TArray<FMassDeterministicEnemyState>& States, const TArray<int32>& Groups)
 {
-	EnemyInstances->ClearInstances();
+	ServerEnemyInstances->ClearInstances();
 	ClientEnemyInstances->ClearInstances();
-	UntargetedEnemyInstances->ClearInstances();
-
+	NearEnemyInstances->ClearInstances();
+	IdleEnemyInstances->ClearInstances();
 	InstanceNetworkIDs.Reset(States.Num());
 	InstanceGroups.Reset(States.Num());
 	GroupInstanceIndices.Reset(States.Num());
 
-	UMassDeterministicSimulationSubsystem* Simulation = GetWorld()
-		? GetWorld()->GetSubsystem<UMassDeterministicSimulationSubsystem>()
-		: nullptr;
-
-	for (const FMassDeterministicEnemyState& State : States)
+	for (int32 Index = 0; Index < States.Num(); ++Index)
 	{
-		const int32 TargetPlayerIndex = Simulation
-			? Simulation->GetEnemyTargetPlayerIndex(State.PositionMM)
-			: INDEX_NONE;
-
-		const int32 Group = TargetPlayerIndex == 0
-			? HostTargetGroup
-			: TargetPlayerIndex == 1
-				? ClientTargetGroup
-				: UntargetedGroup;
-
-		const FVector Location(
-			static_cast<double>(State.PositionMM.X) / 10.0,
-			static_cast<double>(State.PositionMM.Y) / 10.0,
-			static_cast<double>(State.PositionMM.Z) / 10.0 + 100.0);
-
-		const FTransform InstanceTransform(FRotator::ZeroRotator, Location, FVector(1.0));
-		UInstancedStaticMeshComponent* GroupComponent = GetGroupComponent(
-			Group, EnemyInstances, ClientEnemyInstances, UntargetedEnemyInstances);
-		const int32 GroupInstanceIndex = GroupComponent->AddInstance(InstanceTransform);
-
+		const FMassDeterministicEnemyState& State = States[Index];
+		const int32 Group = Groups[Index];
+		const FVector Location(State.PositionMM.X / 10.0, State.PositionMM.Y / 10.0,
+			State.PositionMM.Z / 10.0 + 100.0);
+		const FTransform Transform(FRotator::ZeroRotator, Location, FVector(1.0));
+		const int32 InstanceIndex = GetGroupComponent(Group, ServerEnemyInstances, ClientEnemyInstances,
+			NearEnemyInstances, IdleEnemyInstances)->AddInstance(Transform);
 		InstanceNetworkIDs.Add(State.NetworkID);
 		InstanceGroups.Add(Group);
-		GroupInstanceIndices.Add(GroupInstanceIndex);
+		GroupInstanceIndices.Add(InstanceIndex);
 	}
 
-	EnemyInstances->MarkRenderStateDirty();
+	ServerEnemyInstances->MarkRenderStateDirty();
 	ClientEnemyInstances->MarkRenderStateDirty();
-	UntargetedEnemyInstances->MarkRenderStateDirty();
-	EnemyInstances->UpdateBounds();
+	NearEnemyInstances->MarkRenderStateDirty();
+	IdleEnemyInstances->MarkRenderStateDirty();
+	ServerEnemyInstances->UpdateBounds();
 	ClientEnemyInstances->UpdateBounds();
-	UntargetedEnemyInstances->UpdateBounds();
-
-	if (States.IsEmpty())
-	{
-		return;
-	}
-
-	FIntVector MinPosition = States[0].PositionMM;
-	FIntVector MaxPosition = States[0].PositionMM;
-	TSet<FIntVector> UniquePositions;
-	UniquePositions.Reserve(States.Num());
-	for (const FMassDeterministicEnemyState& State : States)
-	{
-		MinPosition.X = FMath::Min(MinPosition.X, State.PositionMM.X);
-		MinPosition.Y = FMath::Min(MinPosition.Y, State.PositionMM.Y);
-		MinPosition.Z = FMath::Min(MinPosition.Z, State.PositionMM.Z);
-		MaxPosition.X = FMath::Max(MaxPosition.X, State.PositionMM.X);
-		MaxPosition.Y = FMath::Max(MaxPosition.Y, State.PositionMM.Y);
-		MaxPosition.Z = FMath::Max(MaxPosition.Z, State.PositionMM.Z);
-		UniquePositions.Add(State.PositionMM);
-	}
+	NearEnemyInstances->UpdateBounds();
+	IdleEnemyInstances->UpdateBounds();
 
 	UE_LOG(LogTemp, Display,
-		TEXT("MASS LOCKSTEP VISUALIZATION READY: Instances=%d Cubes=%d Spheres=%d Triangles=%d UniquePositions=%d MinMM=%s MaxMM=%s FirstMM=%s MiddleMM=%s LastMM=%s ActorLocation=%s"),
-		States.Num(),
-		EnemyInstances->GetInstanceCount(),
-		ClientEnemyInstances->GetInstanceCount(),
-		UntargetedEnemyInstances->GetInstanceCount(),
-		UniquePositions.Num(),
-		*MinPosition.ToString(),
-		*MaxPosition.ToString(),
-		*States[0].PositionMM.ToString(),
-		*States[States.Num() / 2].PositionMM.ToString(),
-		*States.Last().PositionMM.ToString(),
-		*GetActorLocation().ToString());
+		TEXT("MASS LOCKSTEP VISUALIZATION READY: Total=%d ServerCubes=%d ClientSpheres=%d NearTriangles=%d IdleTubes=%d"),
+		States.Num(), ServerEnemyInstances->GetInstanceCount(), ClientEnemyInstances->GetInstanceCount(),
+		NearEnemyInstances->GetInstanceCount(), IdleEnemyInstances->GetInstanceCount());
 }
