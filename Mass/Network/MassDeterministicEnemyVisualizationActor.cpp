@@ -216,10 +216,14 @@ void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
 	InstanceGroups.Reset(States.Num());
 	GroupInstanceIndices.Reset(States.Num());
 
+	UMassDeterministicSimulationSubsystem* Simulation = GetWorld()
+		? GetWorld()->GetSubsystem<UMassDeterministicSimulationSubsystem>()
+		: nullptr;
+
 	for (const FMassDeterministicEnemyState& State : States)
 	{
-		const int32 TargetPlayerIndex = GetWorld()
-			? GetWorld()->GetSubsystem<UMassDeterministicSimulationSubsystem>()->GetEnemyTargetPlayerIndex(State.PositionMM)
+		const int32 TargetPlayerIndex = Simulation
+			? Simulation->GetEnemyTargetPlayerIndex(State.PositionMM)
 			: INDEX_NONE;
 
 		const int32 Group = TargetPlayerIndex == 0
