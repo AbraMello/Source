@@ -603,8 +603,16 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		const int64 StepY = VelocityY / SimulationRate;
 		const int64 ProposedX = static_cast<int64>(Position.X) + StepX;
 		const int64 ProposedY = static_cast<int64>(Position.Y) + StepY;
-		NextPositions[Index].X = static_cast<int32>(ProposedX);
-		NextPositions[Index].Y = static_cast<int32>(ProposedY);
+		// Ignore sub-meter movement steps to prevent tiny corrective jitter.
+		const int64 MovementX = ProposedX - Position.X;
+		const int64 MovementY = ProposedY - Position.Y;
+		const int64 MovementDistanceSquared = MovementX * MovementX + MovementY * MovementY;
+		constexpr int64 MinimumMovementSquared = 1000ll * 1000ll;
+		if (MovementDistanceSquared >= MinimumMovementSquared)
+		{
+			NextPositions[Index].X = static_cast<int32>(ProposedX);
+			NextPositions[Index].Y = static_cast<int32>(ProposedY);
+		}
 	}
 
 	// Preserve the steering result so we can measure how much the crowd solver
