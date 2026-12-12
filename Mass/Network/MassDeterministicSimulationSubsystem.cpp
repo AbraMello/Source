@@ -743,6 +743,18 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 				Enemy.VelocityMMPerSecond, NextPositions[Index], SecondaryPlayerPositionMM);
 		}
 
+		// Crowd-overlap and player-boundary resolution can adjust the proposed
+		// position after steering. Keep velocity consistent with the final
+		// deterministic displacement; otherwise the next tick and visual
+		// extrapolation use a velocity that points through the correction,
+		// which becomes visible as flickering at high movement speeds.
+		const int64 ActualVelocityX =
+			(static_cast<int64>(NextPositions[Index].X) - CurrentPositions[Index].X) * SimulationRate;
+		const int64 ActualVelocityY =
+			(static_cast<int64>(NextPositions[Index].Y) - CurrentPositions[Index].Y) * SimulationRate;
+		Enemy.VelocityMMPerSecond = FIntVector(
+			static_cast<int32>(ActualVelocityX),
+			static_cast<int32>(ActualVelocityY), 0);
 		Enemy.PositionMM = NextPositions[Index];
 	}
 	++SimulationTick;
