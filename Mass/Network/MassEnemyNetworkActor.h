@@ -6,7 +6,6 @@
 #include "GameFramework/Actor.h"
 #include "Net/Serialization/FastArraySerializer.h"
 #include "MassDeterministicSimulationSubsystem.h"
-#include "MassRuntimeNavigationSubsystem.h"
 #include "MassEnemyNetworkActor.generated.h"
 
 USTRUCT()
@@ -73,37 +72,6 @@ struct FMassDeterministicSnapshotChunk
 };
 
 
-/** One bounded reliable packet containing part of the server-generated navigation grid. */
-USTRUCT()
-struct FMassRuntimeNavigationChunk
-{
-	GENERATED_BODY()
-
-	UPROPERTY()
-	int32 Generation = 0;
-
-	UPROPERTY()
-	int32 ChunkIndex = INDEX_NONE;
-
-	UPROPERTY()
-	int32 ChunkCount = 0;
-
-	UPROPERTY()
-	int32 GridWidth = 0;
-
-	UPROPERTY()
-	int32 GridHeight = 0;
-
-	UPROPERTY()
-	int32 CellSizeMM = 0;
-
-	UPROPERTY()
-	FIntVector GridOriginMM = FIntVector::ZeroValue;
-
-	UPROPERTY()
-	TArray<FMassRuntimeNavigationCell> Cells;
-};
-
 UCLASS()
 class MASS_API AMassEnemyNetworkActor : public AActor
 {
@@ -148,9 +116,6 @@ protected:
 	void OnRep_ServerSimulationPaused();
 
 	UFUNCTION(NetMulticast, Reliable)
-	void MulticastReceiveNavigationChunk(const FMassRuntimeNavigationChunk& Chunk);
-
-	UFUNCTION(NetMulticast, Reliable)
 	void MulticastReceiveSnapshotChunk(const FMassDeterministicSnapshotChunk& Chunk);
 
 	void CheckLocalStateAgainstServer();
@@ -158,7 +123,6 @@ protected:
 	void ProcessReplicatedCommands();
 	void UpdateHordeTarget(float DeltaSeconds);
 	void SendNextSnapshotChunk();
-	void SendNextNavigationChunk();
 	void TryFinishInitialSnapshot(const FMassDeterministicSnapshotChunk& FinalChunk);
 
 public:
@@ -189,20 +153,6 @@ private:
 	int32 ExpectedClientChunkIndex = 0;
 	int32 ServerSnapshotGeneration = 0;
 	int32 NextServerChunkIndex = 0;
-	int32 NavigationGeneration = 0;
-	int32 NextNavigationChunkIndex = 0;
-	int32 ExpectedClientNavigationChunkIndex = 0;
-	int32 PendingNavigationChunkCount = 0;
-	int32 PendingNavigationGridWidth = 0;
-	int32 PendingNavigationGridHeight = 0;
-	int32 PendingNavigationCellSizeMM = 0;
-	FIntVector PendingNavigationGridOriginMM = FIntVector::ZeroValue;
-	bool bNavigationTransferStarted = false;
-	bool bNavigationTransferActive = false;
-	bool bNavigationTransferCompleted = false;
-	double NavigationSendAccumulatorSeconds = 0.0;
-	double NavigationPostSendDelaySeconds = 2.0;
-	TArray<FMassRuntimeNavigationCell> ClientNavigationAssembly;
 	double SnapshotStartDelaySeconds = 0.0;
 	double SnapshotPostSendDelaySeconds = 0.0;
 	uint32 NextCommandSequence = 0;
@@ -217,8 +167,6 @@ private:
 	int32 PendingSnapshotEnemyCount = 0;
 	int32 PendingSnapshotChunkCount = 0;
 	static constexpr int32 SnapshotChunkSize = 128;
-	static constexpr int32 NavigationChunkSize = 1024;
-	static constexpr double NavigationChunkIntervalSeconds = 0.05;
 	static constexpr double SnapshotChunkIntervalSeconds = 0.10;
 	static constexpr double FixedStepSeconds = 0.05;
 
