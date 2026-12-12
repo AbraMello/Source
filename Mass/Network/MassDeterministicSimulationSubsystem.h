@@ -52,6 +52,13 @@ struct MASS_API FMassDeterministicEnemyState
 
 	UPROPERTY()
 	FIntVector VelocityMMPerSecond = FIntVector::ZeroValue;
+
+	// Deterministic crowd-correction monitor. Included in snapshots and checksums.
+	UPROPERTY()
+	int32 FlickerCorrectionStreak = 0;
+
+	UPROPERTY()
+	int32 FlickerSlowdownTicks = 0;
 };
 
 /** Fixed-step integer simulation. In networked games its clock is driven by the server anchor. */
