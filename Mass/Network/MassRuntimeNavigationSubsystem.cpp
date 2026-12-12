@@ -198,7 +198,7 @@ void UMassRuntimeNavigationSubsystem::ProcessGenerationBatch(UWorld& World)
 		}
 
 		UE_LOG(LogTemp, Display,
-			TEXT("MASS NAVIGATION: Runtime grid generation complete. Grid=%dx%d Cells=%d Walkable=%d Blocked=%d CellSize=%dcm. Grid is not yet connected to lockstep movement or client transfer."),
+			TEXT("MASS NAVIGATION: Runtime grid generation complete. Grid=%dx%d Cells=%d Walkable=%d Blocked=%d CellSize=%dcm. Grid generation finished on the authority."),
 			GridWidth,
 			GridHeight,
 			TotalCells,
