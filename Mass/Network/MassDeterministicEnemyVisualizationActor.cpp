@@ -114,13 +114,6 @@ void AMassDeterministicEnemyVisualizationActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	UpdateAccumulator += DeltaSeconds;
-	if (UpdateAccumulator < 0.05)
-	{
-		return;
-	}
-	UpdateAccumulator = 0.0;
-
 	if (!EnemyInstances || !ClientEnemyInstances || !UntargetedEnemyInstances ||
 		!EnemyInstances->GetStaticMesh() || !ClientEnemyInstances->GetStaticMesh() ||
 		!UntargetedEnemyInstances->GetStaticMesh())
@@ -134,6 +127,17 @@ void AMassDeterministicEnemyVisualizationActor::Tick(float DeltaSeconds)
 	if (!Simulation)
 	{
 		return;
+	}
+
+	const uint64 CurrentSimulationTick = Simulation->GetSimulationTick();
+	if (CurrentSimulationTick != LastObservedSimulationTick)
+	{
+		LastObservedSimulationTick = CurrentSimulationTick;
+		TimeSinceSimulationUpdate = 0.0;
+	}
+	else
+	{
+		TimeSinceSimulationUpdate += FMath::Max(0.0, static_cast<double>(DeltaSeconds));
 	}
 
 	TArray<FMassDeterministicEnemyState> States;
@@ -150,58 +154,62 @@ void AMassDeterministicEnemyVisualizationActor::Tick(float DeltaSeconds)
 	if (InstanceNetworkIDs.Num() != States.Num())
 	{
 		RebuildInstances(States);
-		return;
+	}
+	else
+	{
+		for (int32 Index = 0; Index < States.Num(); ++Index)
+		{
+			const FMassDeterministicEnemyState& State = States[Index];
+			if (InstanceNetworkIDs[Index] != State.NetworkID)
+			{
+				RebuildInstances(States);
+				break;
+			}
+
+			const int32 TargetPlayerIndex = Simulation->GetEnemyTargetPlayerIndex(State.PositionMM);
+			const int32 CurrentGroup = TargetPlayerIndex == 0
+				? HostTargetGroup
+				: TargetPlayerIndex == 1
+					? ClientTargetGroup
+					: UntargetedGroup;
+
+			if (InstanceGroups[Index] != CurrentGroup)
+			{
+				RebuildInstances(States);
+				break;
+			}
+		}
 	}
 
-	bool bAnyTransformChanged = false;
+	// Render between fixed simulation steps by projecting the latest deterministic
+	// position forward using its deterministic velocity. This adds no input or
+	// network buffering delay; projection is capped at one fixed-step duration.
+	constexpr double MaxExtrapolationSeconds =
+		static_cast<double>(UMassDeterministicSimulationSubsystem::FixedStepMilliseconds) / 1000.0;
+	const double ExtrapolationSeconds =
+		FMath::Min(TimeSinceSimulationUpdate, MaxExtrapolationSeconds);
+
 	for (int32 Index = 0; Index < States.Num(); ++Index)
 	{
 		const FMassDeterministicEnemyState& State = States[Index];
-		if (InstanceNetworkIDs[Index] != State.NetworkID)
-		{
-			RebuildInstances(States);
-			return;
-		}
+		const double XMM = static_cast<double>(State.PositionMM.X) +
+			static_cast<double>(State.VelocityMMPerSecond.X) * ExtrapolationSeconds;
+		const double YMM = static_cast<double>(State.PositionMM.Y) +
+			static_cast<double>(State.VelocityMMPerSecond.Y) * ExtrapolationSeconds;
+		const double ZMM = static_cast<double>(State.PositionMM.Z) +
+			static_cast<double>(State.VelocityMMPerSecond.Z) * ExtrapolationSeconds;
 
-		const int32 TargetPlayerIndex = Simulation->GetEnemyTargetPlayerIndex(State.PositionMM);
-		const int32 CurrentGroup = TargetPlayerIndex == 0
-			? HostTargetGroup
-			: TargetPlayerIndex == 1
-				? ClientTargetGroup
-				: UntargetedGroup;
-
-		if (InstanceGroups[Index] != CurrentGroup)
-		{
-			RebuildInstances(States);
-			return;
-		}
-
-		if (LastPositionsMM[Index] == State.PositionMM)
-		{
-			continue;
-		}
-
-		const FVector Location(
-			static_cast<double>(State.PositionMM.X) / 10.0,
-			static_cast<double>(State.PositionMM.Y) / 10.0,
-			static_cast<double>(State.PositionMM.Z) / 10.0 + 100.0);
-
+		const FVector Location(XMM / 10.0, YMM / 10.0, ZMM / 10.0 + 100.0);
 		const FTransform InstanceTransform(FRotator::ZeroRotator, Location, FVector(1.0));
 		UInstancedStaticMeshComponent* GroupComponent = GetGroupComponent(
-			CurrentGroup, EnemyInstances, ClientEnemyInstances, UntargetedEnemyInstances);
+			InstanceGroups[Index], EnemyInstances, ClientEnemyInstances, UntargetedEnemyInstances);
 		GroupComponent->UpdateInstanceTransform(
-			GroupInstanceIndices[Index], InstanceTransform, false, false, true);
-
-		LastPositionsMM[Index] = State.PositionMM;
-		bAnyTransformChanged = true;
+			GroupInstanceIndices[Index], InstanceTransform, false, false, false);
 	}
 
-	if (bAnyTransformChanged)
-	{
-		EnemyInstances->MarkRenderStateDirty();
-		ClientEnemyInstances->MarkRenderStateDirty();
-		UntargetedEnemyInstances->MarkRenderStateDirty();
-	}
+	EnemyInstances->MarkRenderStateDirty();
+	ClientEnemyInstances->MarkRenderStateDirty();
+	UntargetedEnemyInstances->MarkRenderStateDirty();
 }
 
 void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
@@ -212,7 +220,6 @@ void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
 	UntargetedEnemyInstances->ClearInstances();
 
 	InstanceNetworkIDs.Reset(States.Num());
-	LastPositionsMM.Reset(States.Num());
 	InstanceGroups.Reset(States.Num());
 	GroupInstanceIndices.Reset(States.Num());
 
@@ -243,7 +250,6 @@ void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
 		const int32 GroupInstanceIndex = GroupComponent->AddInstance(InstanceTransform);
 
 		InstanceNetworkIDs.Add(State.NetworkID);
-		LastPositionsMM.Add(State.PositionMM);
 		InstanceGroups.Add(Group);
 		GroupInstanceIndices.Add(GroupInstanceIndex);
 	}
