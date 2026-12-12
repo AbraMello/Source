@@ -243,6 +243,40 @@ bool UMassDeterministicSimulationSubsystem::GetEnemyPosition(uint32 NetworkID, F
 	return true;
 }
 
+int32 UMassDeterministicSimulationSubsystem::GetEnemyTargetPlayerIndex(
+	const FIntVector& EnemyPositionMM) const
+{
+	if (!bHasPrimaryPlayerPosition && !bHasSecondaryPlayerPosition)
+	{
+		return INDEX_NONE;
+	}
+
+	int32 ClosestPlayerIndex = INDEX_NONE;
+	int64 ClosestDistanceSquared = MAX_int64;
+
+	if (bHasPrimaryPlayerPosition)
+	{
+		const int64 DeltaX = static_cast<int64>(EnemyPositionMM.X) - PrimaryPlayerPositionMM.X;
+		const int64 DeltaY = static_cast<int64>(EnemyPositionMM.Y) - PrimaryPlayerPositionMM.Y;
+		ClosestDistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+		ClosestPlayerIndex = 0;
+	}
+
+	if (bHasSecondaryPlayerPosition)
+	{
+		const int64 DeltaX = static_cast<int64>(EnemyPositionMM.X) - SecondaryPlayerPositionMM.X;
+		const int64 DeltaY = static_cast<int64>(EnemyPositionMM.Y) - SecondaryPlayerPositionMM.Y;
+		const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
+		if (DistanceSquared < ClosestDistanceSquared)
+		{
+			ClosestDistanceSquared = DistanceSquared;
+			ClosestPlayerIndex = 1;
+		}
+	}
+
+	return ClosestPlayerIndex;
+}
+
 void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 {
 	if (bSimulationPaused || bWaitingForInitialSnapshot)
