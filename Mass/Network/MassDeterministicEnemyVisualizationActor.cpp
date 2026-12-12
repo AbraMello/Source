@@ -150,15 +150,21 @@ void AMassDeterministicEnemyVisualizationActor::Tick(float DeltaSeconds)
 	{
 		for (int32 Index = 0; Index < States.Num(); ++Index)
 		{
-			if (InstanceNetworkIDs[Index] != States[Index].NetworkID ||
-				InstanceGroups[Index] != CurrentGroups[Index])
+			if (InstanceNetworkIDs[Index] != States[Index].NetworkID)
 			{
 				bRebuild = true;
 				break;
 			}
 		}
 	}
-	if (bRebuild) RebuildInstances(States, CurrentGroups);
+	if (bRebuild)
+	{
+		RebuildInstances(States, CurrentGroups);
+	}
+	else
+	{
+		UpdateInstanceGroups(States, CurrentGroups);
+	}
 
 	constexpr double MaxExtrapolationSeconds =
 		static_cast<double>(UMassDeterministicSimulationSubsystem::FixedStepMilliseconds) / 1000.0;
@@ -183,6 +189,47 @@ void AMassDeterministicEnemyVisualizationActor::Tick(float DeltaSeconds)
 	IdleEnemyInstances->MarkRenderStateDirty();
 }
 
+void AMassDeterministicEnemyVisualizationActor::UpdateInstanceGroups(
+	const TArray<FMassDeterministicEnemyState>& States, const TArray<int32>& Groups)
+{
+	for (int32 StateIndex = 0; StateIndex < States.Num(); ++StateIndex)
+	{
+		const int32 OldGroup = InstanceGroups[StateIndex];
+		const int32 NewGroup = Groups[StateIndex];
+		if (OldGroup == NewGroup)
+		{
+			continue;
+		}
+
+		UInstancedStaticMeshComponent* OldComponent = GetGroupComponent(
+			OldGroup, ServerEnemyInstances, ClientEnemyInstances, NearEnemyInstances, IdleEnemyInstances);
+		TArray<int32>& OldGroupStates = GroupStateIndices[OldGroup];
+		const int32 RemoveIndex = GroupInstanceIndices[StateIndex];
+		const int32 LastInstanceIndex = OldGroupStates.Num() - 1;
+		const int32 LastStateIndex = OldGroupStates[LastInstanceIndex];
+
+		OldComponent->RemoveInstance(RemoveIndex);
+		if (RemoveIndex != LastInstanceIndex)
+		{
+			OldGroupStates[RemoveIndex] = LastStateIndex;
+			GroupInstanceIndices[LastStateIndex] = RemoveIndex;
+		}
+		OldGroupStates.RemoveAt(LastInstanceIndex, 1, EAllowShrinking::No);
+
+		const FMassDeterministicEnemyState& State = States[StateIndex];
+		const FVector Location(State.PositionMM.X / 10.0, State.PositionMM.Y / 10.0,
+			State.PositionMM.Z / 10.0 + 100.0);
+		const FTransform Transform(FRotator::ZeroRotator, Location, FVector(1.0));
+		const int32 NewInstanceIndex = GetGroupComponent(
+			NewGroup, ServerEnemyInstances, ClientEnemyInstances, NearEnemyInstances, IdleEnemyInstances)
+			->AddInstance(Transform);
+
+		GroupStateIndices[NewGroup].Add(StateIndex);
+		GroupInstanceIndices[StateIndex] = NewInstanceIndex;
+		InstanceGroups[StateIndex] = NewGroup;
+	}
+}
+
 void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
 	const TArray<FMassDeterministicEnemyState>& States, const TArray<int32>& Groups)
 {
@@ -193,6 +240,10 @@ void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
 	InstanceNetworkIDs.Reset(States.Num());
 	InstanceGroups.Reset(States.Num());
 	GroupInstanceIndices.Reset(States.Num());
+	for (TArray<int32>& GroupIndices : GroupStateIndices)
+	{
+		GroupIndices.Reset();
+	}
 
 	for (int32 Index = 0; Index < States.Num(); ++Index)
 	{
@@ -206,6 +257,7 @@ void AMassDeterministicEnemyVisualizationActor::RebuildInstances(
 		InstanceNetworkIDs.Add(State.NetworkID);
 		InstanceGroups.Add(Group);
 		GroupInstanceIndices.Add(InstanceIndex);
+		GroupStateIndices[Group].Add(Index);
 	}
 
 	ServerEnemyInstances->MarkRenderStateDirty();
