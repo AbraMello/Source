@@ -77,6 +77,8 @@ public:
 	bool GetEnemyPosition(uint32 NetworkID, FIntVector& OutPositionMM) const;
 	/** Returns 0 for the nearest primary player, 1 for the nearest secondary player, or INDEX_NONE when no player position is known. */
 	int32 GetEnemyTargetPlayerIndex(const FIntVector& EnemyPositionMM) const;
+	/** Squared millimeter distance to the nearest known player, or MAX_int64 if none is known. */
+	int64 GetEnemyNearestPlayerDistanceSquared(const FIntVector& EnemyPositionMM) const;
 	bool FindNetworkIDForSpawnKey(const FIntVector& SpawnPositionMM, const TSet<uint32>& ClaimedIDs, uint32& OutNetworkID) const;
 
 	void SimulateOneTick();
