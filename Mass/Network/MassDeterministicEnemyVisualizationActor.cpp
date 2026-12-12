@@ -14,7 +14,7 @@ namespace
 	constexpr int32 ClientGroup = 1;
 	constexpr int32 NearGroup = 2;
 	constexpr int32 IdleGroup = 3;
-	constexpr int32 NearEnemyCount = 20;
+	constexpr int32 NearEnemyCount = 100;
 
 	UInstancedStaticMeshComponent* GetGroupComponent(int32 Group,
 		UInstancedStaticMeshComponent* Server, UInstancedStaticMeshComponent* Client,
