@@ -8,6 +8,7 @@
 #include "MassDeterministicEnemyVisualizationActor.generated.h"
 
 class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
 
 /**
  * Local-only visualization for deterministic Mass enemies.
@@ -27,8 +28,25 @@ private:
 	UPROPERTY(VisibleAnywhere, Category="Mass Visualization")
 	TObjectPtr<UInstancedStaticMeshComponent> EnemyInstances;
 
+	UPROPERTY(VisibleAnywhere, Category="Mass Visualization")
+	TObjectPtr<UInstancedStaticMeshComponent> ClientEnemyInstances;
+
+	UPROPERTY(VisibleAnywhere, Category="Mass Visualization")
+	TObjectPtr<UInstancedStaticMeshComponent> UntargetedEnemyInstances;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> HostMaterial;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> ClientMaterial;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> UntargetedMaterial;
+
 	TArray<uint32> InstanceNetworkIDs;
 	TArray<FIntVector> LastPositionsMM;
+	TArray<int32> InstanceGroups;
+	TArray<int32> GroupInstanceIndices;
 	double UpdateAccumulator = 0.0;
 
 	void RebuildInstances(const TArray<FMassDeterministicEnemyState>& States);
