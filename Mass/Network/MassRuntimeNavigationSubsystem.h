@@ -36,6 +36,8 @@ public:
 	virtual bool IsTickable() const override;
 
 	bool IsReady() const { return bReady; }
+	bool InstallAuthoritativeGrid(int32 InWidth, int32 InHeight, int32 InCellSizeMM,
+		const FIntVector& InOriginMM, const TArray<FMassRuntimeNavigationCell>& InCells);
 	int32 GetGridWidth() const { return GridWidth; }
 	int32 GetGridHeight() const { return GridHeight; }
 	int32 GetCellSizeMM() const { return CellSizeMM; }
