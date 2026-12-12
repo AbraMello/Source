@@ -10,6 +10,10 @@ namespace
 	constexpr int32 HordeBoidsNeighborRadiusMM = 5000;
 	constexpr int32 HordeSpatialCellSizeMM = 5000;
 	constexpr int32 HordePlayerExclusionRadiusMM = 5000;
+	constexpr int32 FlickerCorrectionThresholdMM = 200;
+	constexpr int32 FlickerCorrectionsToTrigger = 3;
+	constexpr int32 FlickerSlowdownDurationTicks = 20;
+	constexpr int32 FlickerSlowSpeedMMPerSecond = 5000;
 
 	using FHordeSpatialGrid = TMap<FIntPoint, TArray<int32>>;
 
@@ -535,10 +539,18 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			continue;
 		}
 
+		if (Enemy.FlickerSlowdownTicks > 0)
+		{
+			--Enemy.FlickerSlowdownTicks;
+		}
+		const int32 MovementSpeedMMPerSecond = Enemy.FlickerSlowdownTicks > 0
+			? FMath::Min(Enemy.SpeedMMPerSecond, FlickerSlowSpeedMMPerSecond)
+			: Enemy.SpeedMMPerSecond;
+
 		const int64 DesiredVelocityX =
-			(SteeringX * Enemy.SpeedMMPerSecond) / static_cast<int64>(SteeringLength);
+			(SteeringX * MovementSpeedMMPerSecond) / static_cast<int64>(SteeringLength);
 		const int64 DesiredVelocityY =
-			(SteeringY * Enemy.SpeedMMPerSecond) / static_cast<int64>(SteeringLength);
+			(SteeringY * MovementSpeedMMPerSecond) / static_cast<int64>(SteeringLength);
 
 		// Smooth acceleration and turning over several fixed ticks. Keep the
 		// blended speed instead of normalizing it back to full speed every tick;
@@ -596,6 +608,11 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		NextPositions[Index].X = static_cast<int32>(ProposedX);
 		NextPositions[Index].Y = static_cast<int32>(ProposedY);
 	}
+
+	// Preserve the steering result so we can measure how much the crowd solver
+	// subsequently moves each enemy. Large repeated corrections are a useful
+	// deterministic signal for the reported high-speed flicker.
+	const TArray<FIntVector> ProposedPositions = NextPositions;
 
 	// Resolve any remaining overlaps after steering. Two stable passes are
 	// inexpensive with the spatial hash and prevent agents crossing through one another.
@@ -746,6 +763,33 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 				NextPositions[Index], Enemy.NetworkID, SecondaryPlayerPositionMM);
 			RemoveInwardVelocityAtPlayer(
 				Enemy.VelocityMMPerSecond, NextPositions[Index], SecondaryPlayerPositionMM);
+		}
+
+		const int64 CorrectionX = static_cast<int64>(NextPositions[Index].X) - ProposedPositions[Index].X;
+		const int64 CorrectionY = static_cast<int64>(NextPositions[Index].Y) - ProposedPositions[Index].Y;
+		const uint64 CorrectionSquared = static_cast<uint64>(
+			CorrectionX * CorrectionX + CorrectionY * CorrectionY);
+		const uint64 CorrectionThresholdSquared =
+			static_cast<uint64>(FlickerCorrectionThresholdMM) * FlickerCorrectionThresholdMM;
+
+		if (CorrectionSquared >= CorrectionThresholdSquared)
+		{
+			Enemy.FlickerCorrectionStreak = FMath::Min(
+				Enemy.FlickerCorrectionStreak + 1, FlickerCorrectionsToTrigger);
+		}
+		else
+		{
+			Enemy.FlickerCorrectionStreak = FMath::Max(0, Enemy.FlickerCorrectionStreak - 1);
+		}
+
+		if (Enemy.FlickerCorrectionStreak >= FlickerCorrectionsToTrigger &&
+			Enemy.FlickerSlowdownTicks == 0)
+		{
+			Enemy.FlickerSlowdownTicks = FlickerSlowdownDurationTicks;
+			Enemy.FlickerCorrectionStreak = 0;
+			UE_LOG(LogTemp, Warning,
+				TEXT("MASS FLICKER GUARD: NetworkID=%u correction=%llu mm; reducing speed to 5 m/s for 1 second"),
+				Enemy.NetworkID, static_cast<unsigned long long>(IntegerSquareRoot(CorrectionSquared)));
 		}
 
 		Enemy.PositionMM = NextPositions[Index];
@@ -902,6 +946,8 @@ uint64 UMassDeterministicSimulationSubsystem::GetStateChecksum() const
 		Hash = HashInt32(Hash, Enemy.VelocityMMPerSecond.X);
 		Hash = HashInt32(Hash, Enemy.VelocityMMPerSecond.Y);
 		Hash = HashInt32(Hash, Enemy.VelocityMMPerSecond.Z);
+		Hash = HashInt32(Hash, Enemy.FlickerCorrectionStreak);
+		Hash = HashInt32(Hash, Enemy.FlickerSlowdownTicks);
 	}
 	return Hash;
 }
