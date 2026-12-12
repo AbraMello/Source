@@ -10,10 +10,6 @@ namespace
 	constexpr int32 HordeBoidsNeighborRadiusMM = 5000;
 	constexpr int32 HordeSpatialCellSizeMM = 5000;
 	constexpr int32 HordePlayerExclusionRadiusMM = 5000;
-	constexpr int32 FlickerCorrectionThresholdMM = 200;
-	constexpr int32 FlickerCorrectionsToTrigger = 3;
-	constexpr int32 FlickerSlowdownDurationTicks = 20;
-	constexpr int32 FlickerSlowSpeedMMPerSecond = 5000;
 
 	using FHordeSpatialGrid = TMap<FIntPoint, TArray<int32>>;
 
@@ -537,13 +533,7 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 			continue;
 		}
 
-		if (Enemy.FlickerSlowdownTicks > 0)
-		{
-			--Enemy.FlickerSlowdownTicks;
-		}
-		const int32 MovementSpeedMMPerSecond = Enemy.FlickerSlowdownTicks > 0
-			? FMath::Min(Enemy.SpeedMMPerSecond, FlickerSlowSpeedMMPerSecond)
-			: Enemy.SpeedMMPerSecond;
+		const int32 MovementSpeedMMPerSecond = Enemy.SpeedMMPerSecond;
 
 		const int64 DesiredVelocityX =
 			(SteeringX * MovementSpeedMMPerSecond) / static_cast<int64>(SteeringLength);
@@ -607,19 +597,21 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 		NextPositions[Index].Y = static_cast<int32>(ProposedY);
 	}
 
-	// Preserve the steering result so we can measure how much the crowd solver
-	// subsequently moves each enemy. Large repeated corrections are a useful
-	// deterministic signal for the reported high-speed flicker.
-	const TArray<FIntVector> ProposedPositions = NextPositions;
-
-	// Resolve any remaining overlaps after steering. Two stable passes are
-	// inexpensive with the spatial hash and prevent agents crossing through one another.
+	// Resolve overlaps with a grid-based Jacobi pass. Every pair reads from
+	// the same frozen position snapshot; corrections are accumulated and only
+	// applied after all pairs have been evaluated. This prevents pair order
+	// from changing the input used by later collision checks.
 	for (int32 Pass = 0; Pass < 2; ++Pass)
 	{
-		BuildHordeSpatialGrid(NextPositions, SpatialGrid);
-		for (int32 Index = 0; Index < NextPositions.Num(); ++Index)
+		const TArray<FIntVector> PassPositions = NextPositions;
+		BuildHordeSpatialGrid(PassPositions, SpatialGrid);
+
+		TArray<FIntVector> AccumulatedCorrections;
+		AccumulatedCorrections.Init(FIntVector::ZeroValue, PassPositions.Num());
+
+		for (int32 Index = 0; Index < PassPositions.Num(); ++Index)
 		{
-			const FIntPoint Cell = GetHordeSpatialCell(NextPositions[Index]);
+			const FIntPoint Cell = GetHordeSpatialCell(PassPositions[Index]);
 			for (int32 CellY = -1; CellY <= 1; ++CellY)
 			{
 				for (int32 CellX = -1; CellX <= 1; ++CellX)
@@ -633,53 +625,73 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 
 					for (const int32 OtherIndex : *Neighbors)
 					{
+						// Each pair is processed exactly once, in stable enemy order.
 						if (OtherIndex <= Index)
 						{
 							continue;
 						}
 
-						const int64 DeltaX = static_cast<int64>(NextPositions[Index].X) -
-							NextPositions[OtherIndex].X;
-						const int64 DeltaY = static_cast<int64>(NextPositions[Index].Y) -
-							NextPositions[OtherIndex].Y;
+						const int64 DeltaX = static_cast<int64>(PassPositions[Index].X) -
+							PassPositions[OtherIndex].X;
+						const int64 DeltaY = static_cast<int64>(PassPositions[Index].Y) -
+							PassPositions[OtherIndex].Y;
 						const int64 DistanceSquared = DeltaX * DeltaX + DeltaY * DeltaY;
 						if (DistanceSquared >= SeparationRadiusSquared)
 						{
 							continue;
 						}
 
+						int64 FirstCorrectionX = 0;
+						int64 FirstCorrectionY = 0;
+						int64 SecondCorrectionX = 0;
+						int64 SecondCorrectionY = 0;
+
 						if (DistanceSquared == 0)
 						{
 							const uint32 PairHash = Enemies[Index].NetworkID ^
 								(Enemies[OtherIndex].NetworkID * 2654435761u);
 							const int32 Sign = (PairHash & 1u) == 0 ? 1 : -1;
-							NextPositions[Index].X += Sign * 500;
-							NextPositions[OtherIndex].X -= Sign * 500;
-							continue;
+							FirstCorrectionX = Sign * 500;
+							SecondCorrectionX = -FirstCorrectionX;
 						}
-
-						const uint64 Distance = IntegerSquareRoot(
-							static_cast<uint64>(DistanceSquared));
-						if (Distance == 0)
+						else
 						{
-							continue;
+							const uint64 Distance = IntegerSquareRoot(
+								static_cast<uint64>(DistanceSquared));
+							if (Distance == 0)
+							{
+								continue;
+							}
+
+							const int64 Overlap = HordeSeparationRadiusMM -
+								static_cast<int64>(Distance);
+							const int64 FirstCorrection = (Overlap + 1) / 2;
+							const int64 SecondCorrection = Overlap / 2;
+
+							FirstCorrectionX =
+								(DeltaX * FirstCorrection) / static_cast<int64>(Distance);
+							FirstCorrectionY =
+								(DeltaY * FirstCorrection) / static_cast<int64>(Distance);
+							SecondCorrectionX =
+								-(DeltaX * SecondCorrection) / static_cast<int64>(Distance);
+							SecondCorrectionY =
+								-(DeltaY * SecondCorrection) / static_cast<int64>(Distance);
 						}
 
-						const int64 Overlap = HordeSeparationRadiusMM -
-							static_cast<int64>(Distance);
-						const int64 FirstCorrection = (Overlap + 1) / 2;
-						const int64 SecondCorrection = Overlap / 2;
-						NextPositions[Index].X += static_cast<int32>(
-							(DeltaX * FirstCorrection) / static_cast<int64>(Distance));
-						NextPositions[Index].Y += static_cast<int32>(
-							(DeltaY * FirstCorrection) / static_cast<int64>(Distance));
-						NextPositions[OtherIndex].X -= static_cast<int32>(
-							(DeltaX * SecondCorrection) / static_cast<int64>(Distance));
-						NextPositions[OtherIndex].Y -= static_cast<int32>(
-							(DeltaY * SecondCorrection) / static_cast<int64>(Distance));
+						AccumulatedCorrections[Index].X += static_cast<int32>(FirstCorrectionX);
+						AccumulatedCorrections[Index].Y += static_cast<int32>(FirstCorrectionY);
+						AccumulatedCorrections[OtherIndex].X += static_cast<int32>(SecondCorrectionX);
+						AccumulatedCorrections[OtherIndex].Y += static_cast<int32>(SecondCorrectionY);
 					}
 				}
 			}
+		}
+
+		// Apply all pair corrections together after the pass has finished.
+		for (int32 Index = 0; Index < NextPositions.Num(); ++Index)
+		{
+			NextPositions[Index].X += AccumulatedCorrections[Index].X;
+			NextPositions[Index].Y += AccumulatedCorrections[Index].Y;
 		}
 	}
 
@@ -758,33 +770,6 @@ void UMassDeterministicSimulationSubsystem::SimulateOneTick()
 				NextPositions[Index], Enemy.NetworkID, SecondaryPlayerPositionMM);
 			RemoveInwardVelocityAtPlayer(
 				Enemy.VelocityMMPerSecond, NextPositions[Index], SecondaryPlayerPositionMM);
-		}
-
-		const int64 CorrectionX = static_cast<int64>(NextPositions[Index].X) - ProposedPositions[Index].X;
-		const int64 CorrectionY = static_cast<int64>(NextPositions[Index].Y) - ProposedPositions[Index].Y;
-		const uint64 CorrectionSquared = static_cast<uint64>(
-			CorrectionX * CorrectionX + CorrectionY * CorrectionY);
-		const uint64 CorrectionThresholdSquared =
-			static_cast<uint64>(FlickerCorrectionThresholdMM) * FlickerCorrectionThresholdMM;
-
-		if (CorrectionSquared >= CorrectionThresholdSquared)
-		{
-			Enemy.FlickerCorrectionStreak = FMath::Min(
-				Enemy.FlickerCorrectionStreak + 1, FlickerCorrectionsToTrigger);
-		}
-		else
-		{
-			Enemy.FlickerCorrectionStreak = FMath::Max(0, Enemy.FlickerCorrectionStreak - 1);
-		}
-
-		if (Enemy.FlickerCorrectionStreak >= FlickerCorrectionsToTrigger &&
-			Enemy.FlickerSlowdownTicks == 0)
-		{
-			Enemy.FlickerSlowdownTicks = FlickerSlowdownDurationTicks;
-			Enemy.FlickerCorrectionStreak = 0;
-			UE_LOG(LogTemp, Warning,
-				TEXT("MASS FLICKER GUARD: NetworkID=%u correction=%llu mm; reducing speed to 5 m/s for 1 second"),
-				Enemy.NetworkID, static_cast<unsigned long long>(IntegerSquareRoot(CorrectionSquared)));
 		}
 
 		Enemy.PositionMM = NextPositions[Index];
@@ -941,8 +926,6 @@ uint64 UMassDeterministicSimulationSubsystem::GetStateChecksum() const
 		Hash = HashInt32(Hash, Enemy.VelocityMMPerSecond.X);
 		Hash = HashInt32(Hash, Enemy.VelocityMMPerSecond.Y);
 		Hash = HashInt32(Hash, Enemy.VelocityMMPerSecond.Z);
-		Hash = HashInt32(Hash, Enemy.FlickerCorrectionStreak);
-		Hash = HashInt32(Hash, Enemy.FlickerSlowdownTicks);
 	}
 	return Hash;
 }
