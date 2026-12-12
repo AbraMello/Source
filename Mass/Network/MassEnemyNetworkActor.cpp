@@ -3,7 +3,6 @@
 #include "MassEnemyNetworkActor.h"
 
 #include "MassDeterministicSimulationSubsystem.h"
-#include "MassRuntimeNavigationSubsystem.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -192,71 +191,6 @@ void AMassEnemyNetworkActor::Tick(float DeltaSeconds)
 		return;
 	}
 
-	// Deliver the exact server-generated grid before sending the enemy snapshot.
-	if (!bNavigationTransferCompleted)
-	{
-		UWorld* World = GetWorld();
-		UMassRuntimeNavigationSubsystem* Navigation = World
-			? World->GetSubsystem<UMassRuntimeNavigationSubsystem>()
-			: nullptr;
-		UMassDeterministicSimulationSubsystem* Simulation = World
-			? World->GetSubsystem<UMassDeterministicSimulationSubsystem>()
-			: nullptr;
-
-		if (!Navigation || !Navigation->IsReady() || !Simulation)
-		{
-			return;
-		}
-
-		if (!bNavigationTransferStarted)
-		{
-			const TArray<FMassRuntimeNavigationCell>& Cells = Navigation->GetCells();
-			if (Cells.IsEmpty())
-			{
-				UE_LOG(LogTemp, Error, TEXT("MASS NAVIGATION: Authority generated an empty grid; lockstep remains paused."));
-				return;
-			}
-
-			bNavigationTransferStarted = true;
-			bNavigationTransferActive = true;
-			++NavigationGeneration;
-			NextNavigationChunkIndex = 0;
-			PendingNavigationChunkCount = (Cells.Num() + NavigationChunkSize - 1) / NavigationChunkSize;
-			NavigationSendAccumulatorSeconds = NavigationChunkIntervalSeconds;
-			NavigationPostSendDelaySeconds = 2.0;
-			Simulation->SetSimulationPaused(true);
-
-			UE_LOG(LogTemp, Display,
-				TEXT("MASS NAVIGATION NETWORK: Transfer queued. Generation=%d Cells=%d Chunks=%d ChunkSize=%d"),
-				NavigationGeneration, Cells.Num(), PendingNavigationChunkCount, NavigationChunkSize);
-		}
-
-		if (bNavigationTransferActive)
-		{
-			NavigationSendAccumulatorSeconds += static_cast<double>(DeltaSeconds);
-			if (NavigationSendAccumulatorSeconds >= NavigationChunkIntervalSeconds &&
-				NextNavigationChunkIndex < PendingNavigationChunkCount)
-			{
-				NavigationSendAccumulatorSeconds -= NavigationChunkIntervalSeconds;
-				SendNextNavigationChunk();
-			}
-
-			if (NextNavigationChunkIndex >= PendingNavigationChunkCount)
-			{
-				NavigationPostSendDelaySeconds -= static_cast<double>(DeltaSeconds);
-				if (NavigationPostSendDelaySeconds <= 0.0)
-				{
-					bNavigationTransferActive = false;
-					bNavigationTransferCompleted = true;
-					UE_LOG(LogTemp, Display,
-						TEXT("MASS NAVIGATION NETWORK: All grid chunks sent. Starting initial enemy snapshot."));
-					RefreshInitialSnapshot();
-				}
-			}
-		}
-		return;
-	}
-
 	if (!bInitialSnapshotTransferActive)
 	{
 		UpdateHordeTarget(DeltaSeconds);
@@ -419,7 +353,7 @@ void AMassEnemyNetworkActor::UpdateHordeTarget(float DeltaSeconds)
 
 	UMassDeterministicSimulationSubsystem* Simulation =
 		World->GetSubsystem<UMassDeterministicSimulationSubsystem>();
-	if (!Simulation || !bNavigationTransferCompleted || Simulation->GetEnemyCount() == 0 || ServerSnapshotGeneration <= 0)
+	if (!Simulation || Simulation->GetEnemyCount() == 0 || ServerSnapshotGeneration <= 0)
 	{
 		// Do not queue target commands before the first snapshot has captured
 		// the registered entities and their initial state.
@@ -573,7 +507,7 @@ void AMassEnemyNetworkActor::ProcessReplicatedCommands()
 
 void AMassEnemyNetworkActor::RefreshInitialSnapshot()
 {
-	if (!HasAuthority() || !bNavigationTransferCompleted)
+	if (!HasAuthority())
 	{
 		return;
 	}
@@ -633,114 +567,6 @@ void AMassEnemyNetworkActor::RefreshInitialSnapshot()
 	ForceNetUpdate();
 }
 
-
-void AMassEnemyNetworkActor::SendNextNavigationChunk()
-{
-	if (!HasAuthority() || !bNavigationTransferActive)
-	{
-		return;
-	}
-
-	UWorld* World = GetWorld();
-	UMassRuntimeNavigationSubsystem* Navigation = World
-		? World->GetSubsystem<UMassRuntimeNavigationSubsystem>()
-		: nullptr;
-	if (!Navigation || !Navigation->IsReady())
-	{
-		return;
-	}
-
-	const TArray<FMassRuntimeNavigationCell>& Cells = Navigation->GetCells();
-	const int32 StartIndex = NextNavigationChunkIndex * NavigationChunkSize;
-	const int32 EndIndex = FMath::Min(StartIndex + NavigationChunkSize, Cells.Num());
-	if (StartIndex < 0 || StartIndex >= EndIndex)
-	{
-		return;
-	}
-
-	FMassRuntimeNavigationChunk Chunk;
-	Chunk.Generation = NavigationGeneration;
-	Chunk.ChunkIndex = NextNavigationChunkIndex;
-	Chunk.ChunkCount = PendingNavigationChunkCount;
-	Chunk.GridWidth = Navigation->GetGridWidth();
-	Chunk.GridHeight = Navigation->GetGridHeight();
-	Chunk.CellSizeMM = Navigation->GetCellSizeMM();
-	const FVector Origin = Navigation->GetGridOrigin();
-	Chunk.GridOriginMM = FIntVector(
-		FMath::RoundToInt(Origin.X * 10.0),
-		FMath::RoundToInt(Origin.Y * 10.0),
-		FMath::RoundToInt(Origin.Z * 10.0));
-	Chunk.Cells.Reserve(EndIndex - StartIndex);
-	for (int32 Index = StartIndex; Index < EndIndex; ++Index)
-	{
-		Chunk.Cells.Add(Cells[Index]);
-	}
-
-	MulticastReceiveNavigationChunk(Chunk);
-	++NextNavigationChunkIndex;
-}
-
-void AMassEnemyNetworkActor::MulticastReceiveNavigationChunk_Implementation(
-	const FMassRuntimeNavigationChunk& Chunk)
-{
-	if (HasAuthority() || Chunk.Generation <= 0 || Chunk.ChunkCount <= 0 ||
-		Chunk.ChunkIndex < 0 || Chunk.ChunkIndex >= Chunk.ChunkCount)
-	{
-		return;
-	}
-
-	if (Chunk.Generation > NavigationGeneration)
-	{
-		NavigationGeneration = Chunk.Generation;
-		ExpectedClientNavigationChunkIndex = 0;
-		PendingNavigationChunkCount = Chunk.ChunkCount;
-		PendingNavigationGridWidth = Chunk.GridWidth;
-		PendingNavigationGridHeight = Chunk.GridHeight;
-		PendingNavigationCellSizeMM = Chunk.CellSizeMM;
-		PendingNavigationGridOriginMM = Chunk.GridOriginMM;
-		ClientNavigationAssembly.Reset();
-		ClientNavigationAssembly.Reserve(Chunk.GridWidth * Chunk.GridHeight);
-	}
-
-	if (Chunk.Generation != NavigationGeneration ||
-		Chunk.ChunkIndex != ExpectedClientNavigationChunkIndex ||
-		Chunk.ChunkCount != PendingNavigationChunkCount ||
-		Chunk.GridWidth != PendingNavigationGridWidth ||
-		Chunk.GridHeight != PendingNavigationGridHeight ||
-		Chunk.CellSizeMM != PendingNavigationCellSizeMM ||
-		Chunk.GridOriginMM != PendingNavigationGridOriginMM)
-	{
-		UE_LOG(LogTemp, Error,
-			TEXT("MASS NAVIGATION NETWORK: Rejected inconsistent chunk. Generation=%d Chunk=%d Expected=%d"),
-			Chunk.Generation, Chunk.ChunkIndex, ExpectedClientNavigationChunkIndex);
-		return;
-	}
-
-	ClientNavigationAssembly.Append(Chunk.Cells);
-	++ExpectedClientNavigationChunkIndex;
-
-	if (ExpectedClientNavigationChunkIndex == PendingNavigationChunkCount)
-	{
-		UWorld* World = GetWorld();
-		UMassRuntimeNavigationSubsystem* Navigation = World
-			? World->GetSubsystem<UMassRuntimeNavigationSubsystem>()
-			: nullptr;
-		if (!Navigation || !Navigation->InstallAuthoritativeGrid(
-			PendingNavigationGridWidth,
-			PendingNavigationGridHeight,
-			PendingNavigationCellSizeMM,
-			PendingNavigationGridOriginMM,
-			ClientNavigationAssembly))
-		{
-			UE_LOG(LogTemp, Error, TEXT("MASS NAVIGATION NETWORK: Client failed to install authoritative grid."));
-			return;
-		}
-
-		UE_LOG(LogTemp, Display,
-			TEXT("MASS NAVIGATION NETWORK: Client received complete grid. Generation=%d Chunks=%d Cells=%d"),
-			NavigationGeneration, PendingNavigationChunkCount, ClientNavigationAssembly.Num());
-	}
-}
 
 void AMassEnemyNetworkActor::SendNextSnapshotChunk()
 {
