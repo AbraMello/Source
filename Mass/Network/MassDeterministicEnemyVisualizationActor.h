@@ -44,10 +44,10 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> UntargetedMaterial;
 
 	TArray<uint32> InstanceNetworkIDs;
-	TArray<FIntVector> LastPositionsMM;
-	TArray<int32> InstanceGroups;
+		TArray<int32> InstanceGroups;
 	TArray<int32> GroupInstanceIndices;
-	double UpdateAccumulator = 0.0;
+	uint64 LastObservedSimulationTick = MAX_uint64;
+	double TimeSinceSimulationUpdate = 0.0;
 
 	void RebuildInstances(const TArray<FMassDeterministicEnemyState>& States);
 };
